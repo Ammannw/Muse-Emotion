@@ -1,0 +1,19 @@
+/参考/
+/runs/
+/settings/
+/drafts/
+/成品/
+__pycache__/
+/node_modules/
+/projects/
+/runtime/
+/release/
+/archive/*/
+/Muse Emotion.exe
+/private/
+/assets/local/
+/assets/characters/*
+!/assets/characters/README.md
+
+/briefs/
+/Muse Video.exe

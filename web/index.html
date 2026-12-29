@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Muse Emotion</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/collection/collection.css">
+  <link rel="stylesheet" href="/compose.css">
+  <link rel="stylesheet" href="/cutter.css">
+  <link rel="stylesheet" href="/accounts.css">
+  <link rel="stylesheet" href="/picker.css">
+  <link rel="stylesheet" href="/settings.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><div class="bar">
+    <div class="brand"><img src="/mark.svg" width="28" height="28" alt="">Muse Emotion</div>
+    <nav aria-label="工作台">
+      <button id="home" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="m12 4 1.9 6.1L20 12l-6.1 1.9L12 20l-1.9-6.1L4 12l6.1-1.9zM19 2v5m-2.5-2.5h5"/></svg>创作</button>
+      <button id="tasks" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="m10 9 5 3-5 3z"/></svg>作品</button>
+      <button id="people" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-7 14-7 14 0M17 5a3.4 3.4 0 0 1 0 6.5M19 15q3 1 3 5"/></svg>账号</button>
+      <button id="settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></svg>设置</button>
+    </nav>
+    <button id="connection" title="查看账号"><i></i><span>读取中</span></button>
+  </div></header>
+  <main>
+    <div id="problem" role="alert" hidden><span></span><button id="refresh">重试</button></div>
+    <details id="catalog-warning" hidden><summary></summary><ul></ul></details>
+    <section id="studio">
+      <h1>今天想做什么表情？<svg viewBox="0 0 34 34"><path d="M14 6Q16 18 27 19Q16 20 14 32Q12 20 1 19Q12 18 14 6"/><path d="M26 0Q27 6 33 7Q27 8 26 14Q25 8 19 7Q25 6 26 0"/></svg></h1>
+      <button id="draft-picker" type="button" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"/></svg>草稿</button>
+      <div id="composer"></div>
+      <div id="recent" hidden>
+        <div class="toolbar"><h2>最近作品</h2><button id="more">查看作品 <span>›</span></button></div>
+        <div id="recents"></div>
+      </div>
+    </section>
+    <section id="browse" hidden>
+      <div id="jobbar">
+        <div class="toolbar">
+          <h1>作品</h1>
+          <label class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.75"/><path d="m15 15 6 6"/></svg>
+            <input id="work-search" type="search" placeholder="搜索作品或角色" aria-label="搜索作品或角色">
+          </label>
+          <div class="actions" id="start-actions">
+            <button id="archive-work" title="已归档" aria-label="已归档"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9m-9 4h4"/></svg></button>
+            <button id="import">导入视频</button><input type="file" id="local" accept="video/*,.mov,.mkv,.m4v,.webm,.avi" hidden>
+            <button class="primary" id="add"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>新创作</button>
+          </div>
+        </div>
+        <div id="filters" aria-label="筛选作品">
+          <button data-filter="finished" aria-pressed="true">成品</button>
+          <button data-filter="pending" aria-pressed="false">草稿</button>
+          <button data-filter="video" aria-pressed="false">已生成</button>
+        </div>
+      </div>
+      <div id="accountbar" class="toolbar" hidden><h1>账号</h1><span></span></div>
+      <section id="grid" aria-label="作品"></section>
+      <div id="empty" role="status">读取中…</div>
+      <details id="diagnostics" hidden><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>历史诊断</summary><div></div></details>
+    </section>
+    <section id="preferences" hidden>
+      <div class="settings-tabs" role="group" aria-label="设置分类">
+        <button data-setting="prompts" aria-pressed="true">提示词</button>
+        <button data-setting="proxy" aria-pressed="false">代理</button>
+        <button data-setting="about" aria-pressed="false">关于</button>
+      </div>
+      <div id="prompt-settings" data-pane="prompts"></div>
+      <div id="proxy-settings" data-pane="proxy" hidden></div>
+      <div class="about-panel" data-pane="about" hidden>
+        <div class="app-info"><img alt="" width="62" height="62" src="/mark.svg">
+          <div><h2>Muse Emotion <small id="app-version"></small></h2>
+          <p>Windows x64</p></div>
+          <a href="https://github.com/Ammannw/Muse-Emotion/releases" target="_blank" rel="noopener noreferrer">查看版本</a>
+        </div>
+        <section id="environment" aria-label="运行环境">
+          <div><strong>运行环境</strong><span id="env-core" role="status"></span>
+            <button id="env-check">重新检查</button><button id="env-repair" hidden>一键修复</button></div>
+          <div><strong>FFmpeg</strong><span id="env-media" role="status"></span>
+            <button id="env-use">使用本机版本</button><button id="env-install">下载</button></div>
+          <div id="env-issue" class="error" hidden role="alert"></div>
+        </section>
+        <div id="open-folders" hidden>
+          <button data-folder="projects">打开作品目录</button>
+          <button data-folder="accounts">打开账号目录</button>
+        </div>
+        <div class="about-links">
+          <a href="https://github.com/Ammannw/Muse-Emotion#readme" target="_blank" rel="noopener noreferrer">使用说明</a>
+          <a href="https://github.com/Ammannw/Muse-Emotion" target="_blank" rel="noopener noreferrer">源代码</a>
+          <a href="https://github.com/Ammannw/Muse-Emotion/issues" target="_blank" rel="noopener noreferrer">问题反馈 ↗</a>
+        </div>
+      </div>
+    </section>
+    <section id="detail" hidden></section>
+  </main>
+</body>
+</html>

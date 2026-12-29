@@ -1,0 +1,540 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { accountKey, check, submit, VideoError } from './video.mjs'
+import {productionSession} from './production-session.mjs'
+import {retryPlan} from './retry-plan.mjs'
+import { detail, register, writeAtomic } from './projects.mjs'
+import { probe } from './encode.mjs'
+import { directory, incident, pending, progress, receipt } from './runs.mjs'
+import { Dispatch, independentEdit } from './connection/policy.mjs'
+import { authExpired as auth, network } from './connection/bridges.mjs'
+import { explanation, reportFailure } from './diagnostics.mjs'
+
+export { explanation }
+
+export function resolveAccount(accounts, { alias, accountKey: key }) {
+  const matches = accounts.filter(a => key ? accountKey(a.id) === key : a.alias === alias)
+  if (matches.length !== 1) throw new VideoError('找不到唯一的原账号，请核对账号列表')
+  return matches[0]
+}
+
+// 同一个队列管理连接、提交、回查和退出。只在上一次操作结束后安排下一次计时。
+export class Desk {
+  constructor(driver, root, { heartbeat = 30_000, poll = 12_000, retry = 1000, book } = {}) {
+    this.driver = driver
+    this.root = root
+    this.logins = new Map()
+    this.dispatch = new Dispatch(driver,root,book,this.logins)
+    this.idleAt = Infinity
+    this.heartbeat = heartbeat
+    this.poll = poll
+    this.retry = retry
+    this.tail = Promise.resolve()
+    this.shutdown = new AbortController()
+    this.phase = 'idle'
+    this.failures = 0
+    this.nextPing = this.nextPoll = Infinity
+  }
+
+  state() {
+    return { phase: this.phase, alias: this.selected?.alias ?? null, issue: this.issue,
+      lastSeen: this.lastSeen, retryAt: this.retryAt, active: this.task?.name ?? this.switching?.name ?? null,
+      deliveryRoot: this.task?.delivery?.root ?? this.switching?.root,
+      accounts: this.driver.accounts().map(a => a.alias), accountInfo:this.dispatch.describe(),
+      defaultProxy:this.driver.defaultProxy?.(),
+      policy:this.dispatch.settings, stage: this.stage, transfer:this.task?.transfer }
+  }
+
+  touch() {
+    const {idleMinutes}=this.dispatch.settings
+    this.idleAt=idleMinutes ? Date.now()+idleMinutes*60000 : Infinity
+  }
+
+  configure(input) {
+    return this.exclusive(()=>{
+      this.dispatch.configure(input)
+      this.touch()
+      return this.state()
+    })
+  }
+
+  start() {
+    if (!this.dispatch.settings.autoWarm || !this.driver.accounts().length) return
+    return this.exclusive(async()=>{
+      try { await this.choose() }
+      catch(e){this.phase='error'; this.issue=reportFailure(this.root,'connection',e)}
+    })
+  }
+
+  async manage(input) {
+    if (!this.driver.manage) throw new VideoError('当前环境不支持账号管理')
+    const signal = AbortSignal.any([input.signal, this.shutdown.signal].filter(Boolean))
+    // 登录已落库后才查额度。查询错误单独报告，不能撤销登录或让用户重复添加。
+    const apply = async () => {
+      const result = await this.driver.manage({...input,signal})
+      if (input.action !== 'add' && input.action !== 'login') return result
+      const {id} = resolveAccount(this.driver.accounts(), {alias: result.alias ?? input.alias.trim()})
+      input.login?.progress('quota','已登录，正在读取额度…')
+      let quota
+      try { quota = await this.dispatch.refresh(id) }
+      catch (error) { return {...result, message:result.message+'，额度记录保存失败（'+explanation(error)+'）'} }
+      return quota?.error ? {...result,message:result.message+'，'+quota.error} : result
+    }
+    const alias = typeof input.alias==='string' ? input.alias.trim() : ''
+    const beginLogin = () => {
+      const result=apply().finally(()=>this.logins.delete(alias))
+      this.logins.set(alias,result)
+      return result
+    }
+    if (input.action==='add') {
+      if (this.closing) throw new VideoError('工作台正在关闭')
+      if (this.editing) throw new VideoError('正在修改账号，请稍后添加')
+      this.requireAvailable(alias)
+      return beginLogin()
+    }
+    const {result} = await this.exclusive(async () => {
+      this.requireAvailable(alias)
+      if (input.action==='rename' && typeof input.newAlias==='string') this.requireAvailable(input.newAlias.trim())
+      this.editing=true
+      try {
+        if (!independentEdit(input,this.selected?.alias)) {
+          this.requireFree()
+          if (this.connected || this.phase==='retrying') throw new VideoError('请先断开当前连接，再管理账号')
+          if (this.logins.size) throw new VideoError('请先完成账号登录')
+          await this.release()
+        }
+        // 队列只负责占用目标账号。等待用户验证和读取本人额度期间，原任务继续查询和重连。
+        if (input.action==='login') return {result:beginLogin()}
+        const removed=input.action==='remove' && this.driver.accounts().find(a=>a.alias===alias)
+        const result=await apply()
+        if(removed)this.dispatch.book.forget(removed.id)
+        return {result}
+      } finally {this.editing=false}
+    })
+    return result
+  }
+
+  requireAvailable(alias) {
+    if (this.logins.has(alias)) throw new VideoError('此账号正在添加或重新登录，请稍后再试')
+  }
+
+  exclusive(fn) {
+    if (this.closing) return Promise.reject(new VideoError('工作台正在关闭'))
+    clearTimeout(this.timer)
+    const operation = this.tail.then(fn)
+    // 错误通过 operation 返回调用方。队列本身必须允许后续操作。
+    const settled = () => { if (this.tail === tail && !this.closing) this.schedule() }
+    const tail = operation.then(settled, settled)
+    this.tail = tail
+    return operation
+  }
+
+  schedule() {
+    const event = this.phase === 'retrying' ? this.retryAt :
+      this.phase === 'ready' ? Math.min(this.nextPing, this.nextPoll) : Infinity
+    const due=this.task || !Number.isFinite(event) ? event : Math.min(event,this.idleAt)
+    if (!Number.isFinite(due)) return
+    this.timer = setTimeout(() => {
+      this.tick().catch(e => {
+        this.phase = 'error'
+        this.issue = reportFailure(this.root,this.task ? 'tracking' : 'connection',e)
+        clearTimeout(this.timer)
+      })
+    }, Math.max(0, due - Date.now()))
+    this.timer.unref()
+  }
+
+  seen(verified = true) {
+    this.connected = true
+    this.phase = 'ready'
+    this.issue = this.retryAt = undefined
+    this.lastSeen = Date.now()
+    this.nextPing = this.lastSeen + this.heartbeat
+    if (verified) this.failures = 0
+  }
+
+  requireFree() {
+    if (this.task) throw new VideoError('有任务正在跟踪，请先暂停查询')
+  }
+
+  async drop() {
+    if (this.connected) await this.driver.drop(this.selected.id)
+    this.connected = false
+  }
+
+  async release() {
+    await this.drop()
+    this.selected = this.lastSeen = this.retryAt = this.issue = undefined
+    this.phase = 'idle'
+    this.nextPing = Infinity
+  }
+
+  async select(account, refreshQuota = false) {
+    this.requireAvailable(account.alias)
+    if (this.selected?.id === account.id && this.phase === 'ready') return
+    await this.release()
+    this.selected = account
+    this.phase = 'connecting'
+    try {
+      await this.driver.warm(account.id)
+      this.seen(!this.task)
+    } catch (e) {
+      this.phase = 'error'
+      this.issue = explanation(e)
+      throw e
+    }
+    if (refreshQuota) await this.dispatch.refresh(account.id)
+  }
+
+  connect(alias) {
+    return this.exclusive(async () => {
+      this.requireFree()
+      this.touch()
+      try { await this.select(resolveAccount(this.driver.accounts(), { alias }), true) }
+      catch (e) {
+        if (!network.has(e.code)) throw e
+        await this.lost(e)
+      }
+      return this.state()
+    })
+  }
+
+  disconnect() {
+    return this.exclusive(async () => {
+      this.requireFree()
+      await this.release()
+      return this.state()
+    })
+  }
+
+  checkQuota(alias) {
+    return this.exclusive(async()=>{
+      this.requireAvailable(alias)
+      const {id}=resolveAccount(this.driver.accounts(),{alias})
+      const quota=await this.dispatch.refresh(id)
+      if (!quota) throw new VideoError('当前环境无法读取订阅额度')
+      return {alias,quota}
+    })
+  }
+
+  async choose(alias, exclude, using=false, key, freeOnly=false) {
+    const pinned = alias || key ? resolveAccount(this.driver.accounts(), {alias,accountKey:key}) : null
+    this.touch()
+    // 预热单独查询。发送已有使用前检查，按原账号回查沿用该轮的额度记录。
+    const prewarm = !using && !pinned
+    return this.dispatch.select({pinned,exclude,using,freeOnly},a=>this.select(a,prewarm),e=>auth(e)||network.has(e.code))
+  }
+
+  verifySelection(alias,key) {
+    const selected=resolveAccount(this.driver.accounts(),{accountKey:key})
+    if(selected.alias!==alias)throw new VideoError('账号已更名或替换，请重新选择')
+  }
+
+  discuss({alias,accountKey:key,action,step},fn) {
+    return this.exclusive(async()=>{
+      this.requireFree()
+      if(action==='send'&&step===0&&key)this.verifySelection(alias,key)
+      const selected=await this.choose(alias,undefined,action==='send',key)
+      try {
+        const result=await fn(this.driver.fleet,selected)
+        this.seen()
+        if (result.status==='replied'||result.status==='failed') await this.dispatch.refresh(selected.id)
+        return result
+      } catch(e) {
+        if (network.has(e.code)||auth(e)) await this.lost(e)
+        throw e
+      } finally { this.touch() }
+    })
+  }
+
+  record(status, message, retryReason) {
+    const { name, dir } = this.task
+    const stage = this.stage
+    try {
+      if (message || ['unknown', 'failed', 'exhausted'].includes(status))
+        incident(dir, stage, message || status)
+      progress(dir, status, stage, message, retryReason)
+    }
+    catch (cause) {
+      this.issue = '无法保存查询进度，请检查 runs 目录后续查'
+      this.phase = 'error'
+      this.nextPoll = Infinity
+      this.task = this.stage = undefined
+      throw new VideoError(this.issue, { cause })
+    }
+    if (pending.has(status)) this.nextPoll = Date.now() + this.poll
+    else {
+      this.touch()
+      this.nextPoll = Infinity
+      this.task = this.stage = undefined
+    }
+    return { name, status, stage, message }
+  }
+
+  async lost(e) {
+    try {
+      if (this.connected && auth(e)) await this.driver.expire?.(this.selected.id)
+    } finally { await this.drop() }
+    this.issue = reportFailure(this.root,this.task ? 'tracking' : 'connection',e)
+    if (!network.has(e.code)) {
+      this.phase = 'error'
+      if (this.task) return this.record('paused', this.issue)
+      return
+    }
+    this.phase = 'retrying'
+    this.retryAt = Date.now() + Math.min(30_000, this.retry * 2 ** this.failures++)
+    if (this.task) {
+      const problem=this.stage==='download' ? {
+        DOWNLOAD_IDLE:'下载超时，60 秒未收到新数据',
+        DOWNLOAD_INTERRUPTED:'视频传输中断',
+        TIMEOUT:'下载响应超时', ETIMEDOUT:'下载响应超时'
+      }[e.code] || '下载连接中断' : '连接中断'
+      if(this.stage==='download')this.issue=problem
+      return this.record(this.task.last || 'unconfirmed', problem+'，正在重连')
+    }
+    incident(this.root, 'connect', this.issue)
+  }
+
+  async complete(status,message,retryReason) {
+    if (!pending.has(status)) {
+      try { await this.dispatch.finishVideo(this.task,this.selected.id) }
+      catch(e) { message=[message,'额度记录保存失败，'+explanation(e)].filter(Boolean).join(' ') }
+    }
+    return this.record(status,message,retryReason)
+  }
+
+  async inspect() {
+    const { dir, data } = this.task
+    this.stage = 'check'
+    const stop=this.task.stop=new AbortController()
+    const signal=AbortSignal.any([this.shutdown.signal,stop.signal])
+    let result,reason
+    try {
+      result = await check(this.driver.fleet, this.selected.id, data, dir, (stage,message) => {
+        this.stage = stage
+        reason = message
+        if(stage==='download'){
+          this.task.last='received'
+          progress(dir,'received','download')
+        }
+      }, {
+        signal,
+        onProgress:progress=>{
+          if(progress.bytes>(this.task.transfer?.bytes??0))this.failures=0
+          this.task.transfer=progress
+        }
+      })
+    } catch (e) {
+      if (signal.aborted && this.stage==='download') {
+        // pause/close 在队列中登记暂停，先释放流，避免继续接收已放弃的响应。
+        await this.release()
+        return {name:this.task.name,status:'paused'}
+      }
+      if (e instanceof VideoError) {
+        const downloading=this.stage==='download'
+        const result=await this.complete('review',e.message)
+        if(downloading)await this.release()
+        return result
+      }
+      return this.lost(e)
+    } finally {
+      if(this.task)this.task.stop=undefined
+    }
+    this.seen()
+    this.task.last = result.status
+    this.stage = result.status === 'downloaded' ? 'download' :
+      result.status === 'unconfirmed' ? 'confirm' : 'generate'
+    const automatic = this.task.automatic
+    if (result.status==='downloaded' && !existsSync(join(dir,'media-info.json'))) {
+      try {
+        const {times,...meta}=await probe(join(dir,'original.mp4'))
+        writeAtomic(join(dir,'media-info.json'),{...meta,frames:times.length,averageFps:times.length/meta.duration})
+      } catch (error) {
+        result.evidenceWarning=[result.evidenceWarning, '原片已保存，媒体信息待检查。'+explanation(error)].filter(Boolean).join(' ')
+      }
+    }
+    const {delivery,name,verifying}=this.task
+    const retry=result.retryReason
+    // 自动制作只对明确可恢复的失败做第二次读取。晚到的 MP4、后续消息和暂停均优先。
+    if(delivery && retry && !(retry==='busy' && delivery.busy) && !this.closing) {
+      if(!verifying) {
+        this.task.verifying=retry
+        this.task.last='verifying'
+        return this.record('verifying','正在核查原会话，确认是否有迟到的原片')
+      }
+      if(verifying===retry){
+        const old=this.selected.id
+        this.switching={name,root:delivery.root}
+        try{
+          await this.complete(result.status,reason,retry)
+          delivery.exclude.add(old)
+          if(retry==='busy')delivery.busy=true
+          const next=await retryPlan(this.root,name)
+          next.plan.replaces=name
+          return await this.sendAttempt(next.name,next.plan,delivery)
+        }catch(error){
+          if(this.task)throw error
+          const message=(reason||'本次未取到原片')+' · '+explanation(error)
+          progress(dir,result.status,'generate',message,retry)
+          return {name,status:result.status,message}
+        }finally{this.switching=undefined}
+      }
+    }
+    this.task.verifying=undefined
+    if(delivery?.busy && retry==='busy')reason='不同账号均报告服务繁忙，已保留制作记录，可稍后继续'
+    const outcome = await this.complete(result.status,result.evidenceWarning || reason,retry ?? false)
+    if (result.status === 'exhausted' && automatic && !delivery) {
+      // 只准备下次可用的账号，本单有回执，绝不跨号重发。
+      const old = this.selected.id
+      await this.release()
+      try { await this.choose('', old) }
+      catch (e) { this.issue = reportFailure(this.root,'connection',e); this.phase = 'error' }
+    }
+    return outcome
+  }
+
+  send(name, plan) {
+    // 指定账号和明确要求单次的任务都不自动跨号。
+    const delivery=plan.delivery && !plan.alias ? {root:name,exclude:new Set()} : undefined
+    return this.exclusive(()=>this.sendAttempt(name,plan,delivery))
+  }
+
+  async sendAttempt(name, plan, delivery) {
+    this.requireFree()
+    const dir = directory(this.root, name)
+    if (existsSync(join(dir, 'receipt.json'))) throw new VideoError('已有回执，请续查原任务')
+    this.stage = 'connect'
+    try {
+      if (plan.accountKey) this.verifySelection(plan.alias,plan.accountKey)
+      try { await this.choose(plan.alias,delivery?.exclude,true,plan.accountKey,plan.freeOnly) }
+      catch (e) {
+        incident(dir, 'connect', explanation(e))
+        if (network.has(e.code)) await this.lost(e)
+        throw e
+      }
+      this.stage = 'submit'
+      let data
+      try {
+        const request = { ...plan, alias: this.selected.alias, deliveryRoot:delivery?.root }
+        data = await submit(this.driver.fleet, this.selected.id, dir, request,
+          () => register(this.root, name, request))
+      } catch (e) {
+        if (!existsSync(join(dir, 'receipt.json'))) {
+          incident(dir, 'submit', explanation(e))
+          // 创建会话时登录失效，尚未写入发送回执，重选账号仍属于原版本。
+          if (delivery && auth(e)) {
+            delivery.exclude.add(this.selected.id)
+            await this.lost(e)
+            return await this.sendAttempt(name,plan,delivery)
+          }
+          if (network.has(e.code) || auth(e)) await this.lost(e)
+          throw e
+        }
+        data = receipt(dir)
+        if (data.accountKey !== accountKey(this.selected.id)) throw new VideoError('回执账号不符')
+        this.task = { name, dir, data, delivery }
+        if (network.has(e.code) || auth(e)) return this.lost(e)
+        return this.record('unconfirmed', '提交结果待核对，正在查询原会话')
+      }
+      this.task = { name, dir, data, delivery, automatic: !plan.alias }
+      this.stage = 'confirm'
+      const result = this.record('unconfirmed')
+      this.nextPoll = Date.now() + Math.min(3000, this.poll)
+      return result
+    } finally {
+      if (!this.task) this.stage = undefined
+    }
+  }
+
+  session(name) {
+    return this.exclusive(async()=>{
+      if(this.task && this.task.name!==name)this.requireFree()
+      if(this.task && this.phase!=='ready')throw new VideoError('原任务正在重连，连接恢复后可刷新会话')
+      const data=receipt(directory(this.root,name))
+      if(!data.accountKey)throw new VideoError('旧回执缺少账号信息，无法读取制作会话')
+      const account=resolveAccount(this.driver.accounts(),data)
+      if(this.task && this.selected?.id!==account.id)throw new VideoError('账号与任务不匹配')
+      this.touch()
+      await this.select(account)
+      return productionSession(this.driver.fleet,account.id,data)
+    })
+  }
+
+  recover(name) {
+    return this.exclusive(async()=>{
+      this.requireFree()
+      const item=detail(this.root,name)
+      if(!item.canRecover)throw new VideoError('请核对最新版本和制作会话，当前状态不适合重新提交')
+      const verifying=item.version.status==='exhausted'?'exhausted':'busy'
+      return this.follow(name,{root:name,exclude:new Set()},verifying)
+    })
+  }
+
+  resume(name,background=false) {
+    return this.exclusive(()=>this.follow(name,undefined,undefined,background))
+  }
+
+  async follow(name,delivery,verifying,background=false) {
+    if (this.task?.name !== name) {
+      this.requireFree()
+      const dir = directory(this.root, name)
+      const data = receipt(dir)
+      const account = resolveAccount(this.driver.accounts(), data)
+      this.requireAvailable(account.alias)
+      this.task = { name, dir, data, delivery, verifying }
+      this.stage = 'connect'
+      try { await this.select(account) }
+      catch (e) { return this.lost(e) }
+    } else if (this.phase !== 'ready') {
+      try { await this.select(this.selected) }
+      catch (e) { return this.lost(e) }
+    }
+    if(background){
+      const result=this.record(this.task.last||'unconfirmed')
+      this.nextPoll=Date.now()
+      return result
+    }
+    return this.inspect()
+  }
+
+  pause(name) {
+    if(this.task?.name===name && this.stage==='download')this.task.stop?.abort()
+    return this.exclusive(() => {
+      if (!this.task || this.task.name !== name) throw new VideoError('该任务当前没有在查询')
+      return this.record('paused')
+    })
+  }
+
+  tick(type) {
+    return this.exclusive(async () => {
+      if (!this.task && Date.now()>=this.idleAt) return this.release()
+      if (this.phase === 'retrying') {
+        if (!type && Date.now() < this.retryAt) return
+        if (this.task) this.stage = 'connect'
+        try { await this.select(this.selected, !this.task) }
+        catch (e) { return this.lost(e) }
+        if (this.task) return this.inspect()
+        return
+      }
+      if (this.phase !== 'ready') return
+      if (this.task && (type === 'poll' || (!type && Date.now() >= this.nextPoll))) return this.inspect()
+      if (type === 'ping' || Date.now() >= this.nextPing) {
+        try {
+          await this.driver.ping(this.selected.id)
+          this.seen()
+        } catch (e) { return this.lost(e) }
+      }
+    })
+  }
+
+  close() {
+    clearTimeout(this.timer)
+    this.shutdown.abort()
+    this.closing ??= this.tail.then(async () => {
+      await Promise.allSettled(this.logins.values())
+      try { if (this.task) this.record('paused') }
+      finally { await this.driver.close() }
+    })
+    return this.closing
+  }
+}

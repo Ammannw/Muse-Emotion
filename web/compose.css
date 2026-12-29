@@ -1,0 +1,142 @@
+.compose {
+  position:relative; display:flex; flex-direction:column; gap:16px; padding:19px 16px 14px;
+  border:1px solid var(--control); border-radius:22px; background:var(--bg);
+  box-shadow:0 12px 30px #0000000a, 0 2px 5px #00000004; transition:border-color .16s,box-shadow .16s
+}
+.compose:focus-within { border-color:color-mix(in srgb,var(--ink) 25%,var(--bg)); box-shadow:0 12px 32px #0000000e }
+.compose.co-over { border-color:var(--accent); box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 12%,transparent) }
+.compose textarea {
+  display:block; resize:none; field-sizing:content; width:100%; min-height:54px; max-height:13em;
+  color:var(--ink); border:0; font:inherit; font-size:16px; font-weight:400; line-height:1.65; padding:0 6px;
+  background:transparent; border-radius:0; outline:0
+}
+.compose textarea::placeholder { color:color-mix(in srgb,var(--sub) 82%,var(--bg)) }
+.compose :is(button,select) { min-height:34px; padding:0; background:transparent; border:0; font-size:14px }
+.co-tools,.co-account,.co-parent,.co-notice,.co-preview>div { display:flex; align-items:center; gap:4px }
+.co-tools { position:relative; color:var(--sub);flex-wrap:wrap }
+.compose .co-tools>button { width:34px; border-radius:50% }
+.co-tools svg { width:21px; height:21px; stroke-width:1.7 }
+.compose .co-tools .co-mention { font:500 20px/1 "Segoe UI",sans-serif; padding-bottom:4px }
+.co-tools button[aria-expanded=true] { background:var(--hover); color:var(--ink) }
+.co-account { position:relative; margin-left:auto; margin-right:6px; min-width:0; max-width:32% }
+.co-account svg { width:16px; height:16px; position:absolute; right:4px; pointer-events:none }
+.compose .co-account select { appearance:none; text-overflow:ellipsis; padding:0 23px 0 8px; cursor:pointer; color:var(--sub) }
+.co-account select:hover { background:var(--hover); color:var(--ink) }
+.co-account option { color:var(--ink);background:var(--bg) }
+#create-style {width:auto;max-width:25%;border-radius:14px;padding:0 9px;gap:8px;color:var(--sub);text-overflow:ellipsis}
+#create-style:hover,#create-style:open {background:var(--hover);color:var(--ink)}
+#edit-style svg {width:18px}
+#create-send,#create-generate {width:auto;min-height:36px;padding:0 14px;border-radius:18px}
+#create-generate {color:var(--ink);background:var(--hover)}
+#create-generate:enabled:hover {background:var(--line)}
+#create-send { background:var(--ink); color:var(--bg); gap:4px }
+#create-send svg {width:16px;height:16px;stroke-width:2}
+#create-send:enabled:hover { background:color-mix(in srgb,var(--ink) 84%,var(--bg)) }
+#create-send:disabled { opacity:.27 }
+.co-busy #create-send svg { display:none }
+.co-busy #create-send::after { content:""; width:15px; height:15px; border:2px solid var(--bg); border-right-color:transparent; border-radius:50%; animation:co-rotate .8s linear infinite }
+@keyframes co-rotate { to { transform:rotate(1turn) } }
+.co-strip { display:flex; gap:10px; flex-wrap:wrap; padding:1px 5px; max-height:234px; overflow:auto }
+.co-strip:empty,.co-save:empty,.co-notice:has(span:empty):has(button[hidden]) { display:none }
+.co-strip>div { position:relative }
+.co-strip button:first-child { overflow:hidden; position:relative; display:grid; width:76px; height:76px; border-radius:12px; background:var(--pane); box-shadow:inset 0 0 0 1px var(--line) }
+.co-strip button:first-child:hover { opacity:.82 }
+.co-strip :is(img,video) { width:76px; height:76px; object-fit:cover }
+.co-strip small { font-size:11px; color:var(--sub) }
+.co-strip span { position:absolute; bottom:0; width:100%; text-align:center; color:white; font-size:11px; line-height:22px; padding:8px 4px 1px; background:linear-gradient(transparent,#000a); text-overflow:ellipsis; overflow:hidden }
+.co-strip button:last-child,.co-parent button,.co-preview button { width:22px; height:22px; min-height:22px; border-radius:50%; font:18px/1 "Segoe UI",sans-serif; padding:0 0 2px }
+.co-strip button:last-child { position:absolute; top:3px; right:3px; background:#171717ab; color:white; backdrop-filter:blur(4px) }
+.co-strip button:last-child:enabled:hover { background:#171717 }
+.co-menu { position:absolute; z-index:2; left:37px; bottom:41px; padding:5px; background:var(--bg); border-radius:14px; box-shadow:0 12px 36px #0002; border:1px solid var(--control); min-width:146px; max-width:80%; max-height:min(234px,36vh); overflow:auto }
+.co-menu button { display:flex; width:100%; justify-content:flex-start; gap:10px; padding:5px 8px; color:var(--ink); white-space:normal; text-align:left; overflow-wrap:anywhere }
+.co-menu>span { display:block; padding:6px }
+.co-menu img { width:32px; height:32px; border-radius:8px; object-fit:cover }
+.co-parent { align-self:start; font-size:13px; color:var(--sub); background:var(--hover); border-radius:10px; padding:3px 5px 3px 11px; max-width:100% }
+.co-parent span { overflow-wrap:anywhere }
+.co-parent button { flex:none }
+.co-notice,.co-save { color:var(--bad); font-size:13px; margin:10px 6px 0 }
+.co-notice button { font-size:13px; color:var(--sub); margin-left:auto; padding:0 8px; min-height:26px }
+.co-preview>div { justify-content:space-between; overflow-wrap:anywhere }
+.co-preview button { width:32px; height:32px; flex:none }
+.co-preview section { display:grid; place-items:center; background:var(--pane); border-radius:12px; margin:15px auto; overflow:hidden }
+.co-preview :is(img,video) { max-width:100%; max-height:54vh; object-fit:contain }
+.co-preview label { display:flex; align-items:center; gap:14px }
+.co-preview select { width:auto; flex:1 }
+#studio:has(.co-talk:not([hidden])) {margin-top:32px}
+#studio:has(.co-talk:not([hidden])) :is(h1,#recent){display:none}
+.co-talk {margin-bottom:20px}
+.co-talk h2 {font-size:17px;display:flex;align-items:center;gap:10px}
+.co-talk h2 small,.co-fresh,.co-wait,.co-options small,.co-summary,.co-confirm details {color:var(--sub);font-size:13px;font-weight:400;overflow-wrap:anywhere}
+.co-fresh {border:1px solid var(--control)}
+.co-messages {display:grid;gap:22px;line-height:1.75;font-size:15px;margin:22px 0}
+.co-messages p {white-space:pre-wrap;overflow-wrap:anywhere}
+.co-user {max-width:84%;justify-self:end;border-radius:18px 18px 5px 18px;padding:10px 16px;background:var(--hover)}
+.co-muse {padding:0 6px}
+.co-wait {display:flex;gap:10px;align-items:center;margin:8px 6px 0}
+.co-wait button {font-size:13px;color:var(--ink)}
+.co-options {width:min(724px,calc(100vw - 64px));padding:25px 27px;max-height:calc(100dvh - 48px)}
+.co-options form,.co-options.co-confirm[open] {display:grid;gap:16px}
+.co-options h2 {font-size:17px}
+.co-options .close {font-size:20px;font-weight:400}
+.co-options textarea {line-height:1.7;padding:11px 13px}
+.co-options .primary {padding:0 20px;min-height:36px;margin-left:auto}
+.co-confirm .primary {margin-left:0}
+.co-confirm summary,.co-editor summary {cursor:pointer;font-size:13px;color:var(--sub)}
+.co-confirm details p,.co-editor details p {white-space:pre-wrap;line-height:1.75;margin-top:10px;overflow-wrap:anywhere;background:var(--pane);border-radius:12px;padding:14px;color:var(--ink);font-size:14px}
+.co-confirm details p {max-height:32vh;overflow:auto}
+.co-confirm .buttons {justify-content:flex-end;flex-wrap:wrap}
+.co-confirm .co-transfer,.co-confirm .co-transfer label {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.co-transfer label {white-space:nowrap}
+.co-transfer select {width:auto;max-width:260px}
+.co-summary {margin-left:auto}
+.co-confirm .co-routing {line-height:1.65;margin-top:-5px}
+.co-confirm .co-routing.error {color:var(--warn)}
+.co-references {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;border-radius:10px;background:var(--pane);padding:9px 14px;font-size:13px}
+.co-review-warning {color:var(--warn);font-size:13px}
+.co-confirm :is(.co-references,.co-review-warning):empty,.co-result:empty {display:none}
+.co-library {display:grid;grid-template-columns:162px minmax(0,1fr);gap:10px 25px;align-items:start}
+.co-library aside {display:flex;flex-direction:column;gap:3px;min-width:0;max-height:max(300px,calc(100dvh - 190px));overflow-y:auto;scrollbar-width:thin;padding:4px;margin:-4px}
+.co-library aside>* {flex:none}
+.co-library aside>div {display:flex;justify-content:space-between;align-items:center;color:var(--sub);font-size:12px;padding:0 4px 0 10px;min-height:32px}
+.co-library aside>div:not(:first-child) {margin-top:13px}
+.co-library aside div button {font-size:19px;padding:0;width:30px;min-height:30px;color:var(--sub)}
+.co-library aside>button {justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:14px;line-height:1.5;padding:7px 10px;transition:none}
+.co-library aside>button[aria-pressed=true] {background:var(--hover);font-weight:600;color:var(--accent)}
+.co-editor form {min-width:0;display:grid;gap:13px;align-content:start}
+.co-editor .co-fields {display:flex;gap:14px;flex-wrap:wrap}
+.co-fields label:first-child {flex:1}
+.co-editor .heading {min-height:32px;justify-content:flex-start}
+.co-editor h2 {font-size:17px}
+.co-editor .heading small,.co-result {font-size:13px;line-height:1.65;color:var(--sub)}
+.co-editor .heading small:empty {display:none}
+.co-editor .heading .close {margin-left:auto}
+.co-editor textarea {font-size:15px;line-height:1.8;padding:14px 16px;height:clamp(236px,100dvh - 340px,690px);scrollbar-width:thin}
+.co-library .co-fields:not([hidden])+textarea {height:clamp(190px,100dvh - 416px,614px)}
+.co-editor .buttons {gap:6px;justify-content:flex-start;flex-wrap:wrap}
+.co-editor .buttons button {font-size:13px}
+.co-editor .buttons .primary {margin-left:auto;min-height:36px;padding-inline:18px}
+.co-editor [data-do=remove] {color:var(--bad)}
+.co-result {margin-top:8px;text-align:right;overflow-wrap:anywhere}
+.co-result.error {color:var(--bad)}
+.co-current-style {width:min(820px,calc(100vw - 42px))}
+.co-current-style textarea {height:50vh}
+@media(max-width:680px){
+  .co-library {grid-template-columns:1fr}
+  .co-library aside {flex-flow:row wrap;align-items:center;gap:3px;max-height:30dvh}
+  .co-library aside>button {max-width:100%}
+  .co-library aside>div:not(:first-child) {margin-top:0}
+  .co-options {width:calc(100vw - 28px);padding:18px}
+}
+
+#studio{position:relative}
+#draft-picker{position:absolute;right:0;top:5px;display:flex;gap:6px;color:var(--sub);font-size:13px}
+#studio:has(.co-talk:not([hidden])) #draft-picker{top:0}
+#studio .co-talk .heading{padding-right:92px}
+#draft-list{width:min(470px,90vw);padding:20px;max-height:75vh}
+#draft-list h2{font-size:17px}
+#draft-list .heading button{font-size:20px;color:var(--sub)}
+#new-draft{color:var(--accent);margin:10px 0 6px}
+.draft-items button{display:grid;text-align:left;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:12px}
+.draft-items span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.draft-items small{font-size:12px;color:var(--sub)}
+.draft-items [aria-current=true]{background:var(--hover);color:var(--accent)}

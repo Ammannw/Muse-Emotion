@@ -1,0 +1,37 @@
+{
+  "name": "muse-emotion",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "package": "pwsh -NoProfile -File desktop/installer/build.ps1",
+    "test": "node --test tools/muse_job.test.mjs test/*.test.mjs",
+    "test:ui": "node tools/preview-screens.mjs",
+    "test:clicks": "node tools/test-compose-clicks.mjs && node tools/test-production-session.mjs && node tools/test-editor-clicks.mjs",
+    "test:design": "node tools/test-design.mjs",
+    "test:install": "node tools/test-install.mjs",
+    "test:repair": "node tools/test-repair.mjs",
+    "test:media-install": "node tools/test-media-install.mjs",
+    "test:upgrade": "node tools/test-upgrade.mjs",
+    "test:ffshared": "node tools/test-ffshared.mjs",
+    "test:accounts": "node tools/test-account-panel.mjs",
+    "test:collection": "node tools/test-collection.mjs",
+    "test:drafts": "node tools/test-drafts.mjs",
+    "test:prompts": "node tools/test-prompt-editor.mjs",
+    "test:login": "node tools/test-login.mjs",
+    "test:proxies": "node tools/test-proxy-presets.mjs",
+    "test:recovery": "node tools/test-recovery.mjs",
+    "test:all": "npm test && npm run test:clicks && npm run test:drafts && npm run test:prompts && npm run test:accounts && npm run test:login && npm run test:proxies && npm run test:collection && npm run test:design && npm run test:recovery"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "version": "1.0.0",
+  "dependencies": {
+    "busboy": "1.6.0"
+  }
+}
