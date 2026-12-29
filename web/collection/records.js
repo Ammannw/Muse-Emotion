@@ -1,3 +1,5 @@
+import {previewMedia,gifUrl,gifName,showGifs,gifList} from './viewer.js'
+
 export function exportsPanel(host,d,{node,action,api,showProblem,refresh,load}) {
   const {version:v,project:p}=d
   const list=node('section','exports')
@@ -18,17 +20,22 @@ export function exportsPanel(host,d,{node,action,api,showProblem,refresh,load}) 
       if (item.availablePath===null) {
         row.append(node('span','error','导出 '+index+' 缺失'))
       } else {
-        const link=node('a','export-link')
-        link.href='/api/gif?name='+encodeURIComponent(v.name)+'&index='+index
-        link.download=p.title+'-'+v.number+'-'+index+'.gif'
+        const link=node('button','export-link')
+        const gif={version:v,index}
+        link.dataset.url=gifUrl(gif)
+        link.dataset.filename=gifName(p,gif)
         link.dataset.museGif=item.availablePath || item.path
-        link.title='点击下载，桌面版可拖出 GIF'
+        link.title='放大预览'
+        link.onclick=()=>{
+          const gifs=gifList({versions:[{...v,exports:files}],adopted:chosen})
+          showGifs(p,gifs,{initial:gifs.findIndex(g=>g.index===index)})
+        }
         const thumb=node('img')
-        thumb.src=link.href
+        thumb.src=link.dataset.url
         thumb.alt='导出 '+index
         const info=node('span')
         info.append(node('strong','',item.width && Number.isFinite(item.duration) ? item.width+' × '+item.height+' · '+item.duration.toFixed(2)+' 秒' : item.path.split('/').at(-1)),
-          node('small','',item.bytes ? (item.bytes>1048576?(item.bytes/1048576).toFixed(2)+' MB':Math.ceil(item.bytes/1024)+' KB') : '下载 GIF'))
+          node('small','',item.bytes ? (item.bytes>1048576?(item.bytes/1048576).toFixed(2)+' MB':Math.ceil(item.bytes/1024)+' KB') : '预览 GIF'))
         link.append(thumb,info)
         row.append(link)
       }
@@ -90,10 +97,11 @@ export function records(host,d,{node,action,icon,timeText}) {
     const strip=node('div','references')
     for(const [i,input] of d.inputs.entries()) {
       const url='/api/input?name='+encodeURIComponent(v.name)+'&index='+i
-      const link=node('a')
-      link.href=url
-      link.download=input.name
-      link.title='下载 '+input.name
+      const link=node('button')
+      link.dataset.url=url
+      link.dataset.filename=input.name
+      link.title='预览 '+input.name
+      link.onclick=()=>previewMedia([{url,name:input.name,title:input.name,video:input.mime?.startsWith('video/')}])
       const media=node(input.mime?.startsWith('video/')?'video':'img')
       if (media.tagName==='VIDEO') {media.muted=true;media.preload='metadata'}
       else {media.alt='';media.loading='lazy'}

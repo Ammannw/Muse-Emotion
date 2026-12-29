@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { serve } from '../server/http.mjs'
+import {workspaceFolder,resolveFolder} from '../server/workspace-folder.mjs'
 import { register } from '../server/projects.mjs'
 
 const target = resolve(process.env.MUSE_REVIEW_DIR || 'runs/ui-review/click-editor')
@@ -15,7 +16,10 @@ const input = join(temp.path,'测试色块.mp4')
 execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=320x240:rate=24:duration=2',
   '-f','lavfi','-i','sine=frequency=440:duration=2','-c:a','aac','-c:v','libx264',input],{windowsHide:true})
 // 用独立版首次打开时的空账号列表，媒体、批注和导出仍走真正的工作台服务。
-const isolated = await serve({root,open:async()=>({accounts:()=>[],close:async()=>{}})})
+using destination=mkdtempDisposableSync(join(tmpdir(),'muse-location-'))
+const config=join(destination.path,'workspace.json')
+const folder=workspaceFolder({root:temp.path,config,pick:async()=>destination.path})
+const isolated = await serve({root,folder,open:async()=>({accounts:()=>[],close:async()=>{}})})
 let browser
 try {
   browser = await chromium.launch({channel:process.env.EDGE_CHANNEL || 'msedge',headless:true})
@@ -111,9 +115,16 @@ try {
     await shot('editor')
     await button('导出 GIF').click()
     await find('.export-link').waitFor()
-    const downloading = page.waitForEvent('download')
+    let downloads=0
+    page.on('download',()=>downloads++)
     await click('.export-link')
+    await find('.viewer img.main').evaluate(el=>el.decode())
+    assert.equal(downloads,0)
+    await shot('gif-viewer')
+    const downloading = page.waitForEvent('download')
+    await click('.viewer [data-save]')
     const file = await (await downloading).path()
+    await page.keyboard.press('Escape')
     const metadata = JSON.parse(execFileSync('ffprobe',['-v','error','-show_streams','-of','json',file],{windowsHide:true})).streams[0]
     assert.equal(metadata.codec_name,'gif')
     assert.deepEqual([metadata.width,metadata.height],[320,320])
@@ -136,7 +147,8 @@ try {
     register(root,'second',{parent:first,mode:'import'})
     await page.reload()
     await page.waitForFunction(()=>document.querySelector('#create-prompt')?.value==='暂存想法')
-    await click('.recent')
+    await click('#tasks')
+    await click('.work')
     await button('对比').click()
     await button('同步播放').click()
     await page.waitForFunction(()=>document.querySelectorAll('.pair video').length===2 &&
@@ -231,6 +243,20 @@ try {
     const updated=await (await saved).json()
     assert.deepEqual(updated.options.segments,segments)
     assert.equal(updated.options.colors,32)
+    await click('#settings')
+    await click('[data-setting=directory]')
+    await find('#workspace-settings output').filter({hasText:temp.path}).waitFor()
+    await shot('work-folder')
+    await click('#change-workspace')
+    await find('dialog.decision button:has-text("取消")').click()
+    assert.equal(resolveFolder(temp.path,config),temp.path)
+    await click('#change-workspace')
+    await shot('change-folder')
+    await button('开始迁移').click()
+    await find('#workspace-settings p:has-text("重新打开")').waitFor()
+    const migrated=resolveFolder(temp.path,config)
+    assert.equal(migrated,join(destination.path,'Muse Emotion'))
+    assert.ok(readFileSync(join(migrated,'成品','其他','测试色块.gif')).equals(readFileSync(file)))
     assert.deepEqual(errors,[])
     console.log('编辑器点击通过',target,metadata.nb_frames,'帧')
   } catch (error) {

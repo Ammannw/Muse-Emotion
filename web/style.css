@@ -148,9 +148,9 @@ details.record-section:not([open])+details.record-section {margin-top:0}
 .record:has(>details:last-child:not([open])) {padding-bottom:4px}
 .history .missing-copy {font-size:13px;margin-top:10px}
 .references {display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0 16px}
-.references a {display:flex;align-items:center;gap:10px;padding:5px 11px 5px 5px;color:var(--ink);font-size:13px;
+.references button {display:flex;text-align:left;white-space:normal;align-items:center;gap:10px;padding:5px 11px 5px 5px;color:var(--ink);font-size:13px;
   text-decoration:none;border-radius:11px;border:1px solid var(--line);max-width:100%}
-.references a:hover {background:var(--pane)}
+.references button:hover {background:var(--pane)}
 .references :is(img,video) {width:46px;height:46px;object-fit:contain;border-radius:7px}
 .references small {display:block;overflow-wrap:anywhere}
 .exports {margin-top:12px;border:1px solid var(--line);border-radius:16px;padding:13px 16px 4px}
@@ -161,7 +161,7 @@ details.record-section:not([open])+details.record-section {margin-top:0}
 .saved {padding:12px 0;justify-content:space-between}
 .saved button {border-color:var(--line);font-size:12px;padding-inline:10px;min-height:28px}
 .saved button:disabled {color:var(--good);opacity:1;border-color:transparent;padding:0}
-.export-link {font-size:13px;color:var(--ink);text-decoration:none;min-width:0}
+.export-link {padding:0;text-align:left;white-space:normal;font-size:13px;color:var(--ink);text-decoration:none;min-width:0}
 .export-link strong,.export-link small {display:block;line-height:1.6}
 .export-link strong {font-weight:550}
 .export-link:hover small {color:var(--accent)}

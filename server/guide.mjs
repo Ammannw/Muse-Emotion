@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { dirname, join, extname, basename } from 'node:path'
-import { copyFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import {mediaTools} from './environment.mjs'
@@ -28,6 +28,24 @@ export function roles(root) {
     })
   }
   return list
+}
+
+export async function addCharacter(root,form) {
+  const name=String(form.get('name')||'').trim()
+  if(!name || /[\\/:*?"<>|@\x00-\x1f]|[.]$/.test(name) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name))
+    throw new VideoError('请使用有效的角色名，不含 @ 或文件名保留符号')
+  const file=form.get('portrait')
+  if(!file?.size)throw new VideoError('请先选择一张人设图')
+  const data=Buffer.from(await file.arrayBuffer())
+  const ext=data.subarray(0,8).toString('hex')==='89504e470d0a1a0a'?'.png':
+    data.subarray(0,3).toString('hex')==='ffd8ff'?'.jpg':
+    data.toString('latin1',0,4)==='RIFF'&&data.toString('latin1',8,12)==='WEBP'?'.webp':null
+  if(!ext)throw new VideoError('请选择 PNG、JPG 或 WebP 人设图')
+  const folder=directory(directory(workspace(root),'assets'),'characters')
+  mkdirSync(folder,{recursive:true})
+  if(roles(root).some(c=>c.name.toLowerCase()===name.toLowerCase()))throw new VideoError('该角色已存在，请换个名字')
+  writeFileSync(join(folder,name+ext),data,{flag:'wx'})
+  return {name}
 }
 
 export function context(root, name) {

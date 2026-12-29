@@ -4,7 +4,7 @@ import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
 import {readFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
-import {accountDir} from '../paths.mjs'
+import {accountDir,activeFolder} from '../paths.mjs'
 import {VideoError} from '../video.mjs'
 import {announce,workspaceId} from './endpoint.mjs'
 import {explanation,reportFailure} from '../diagnostics.mjs'
@@ -123,7 +123,7 @@ async function host(port,prewarm) {
     const {serve}=await import('../http.mjs')
     // Desk 构造成功后才由 app.close 接手。调度记录损坏等启动失败仍需释放账号库。
     const driver=pendingDriver=await openWorkbench(undefined,undefined,{retain:true})
-    const listen=port=>serve({root:join(root,'runs'),port,open:async()=>driver,shared:true,prewarm})
+    const listen=port=>serve({root:join(root,'runs'),port,open:async()=>driver,shared:true,prewarm,folder:activeFolder(root)})
     try {app=await listen(port)}
     catch(e){if(e.code!=='EADDRINUSE')throw e;app=await listen(0)}
     await app.desk()

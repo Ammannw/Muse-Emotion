@@ -1,21 +1,13 @@
-import { bindMenu, copyText, gifCommands, notice } from './menu.js'
+import {gifList,gifName,gifUrl,showGifs} from './viewer.js'
+import { bindMenu, copyText, downloadFile, gifCommands, notice } from './menu.js'
 
 const available = v => v.status === 'downloaded' && v.hasVideo
 const tracking = (v, active) => v.tracking || v.name === active
 
 // 导出可以发生在任何一版上。没有导出时间的旧档案沿用原有版本和文件顺序。
 export function pickGif(p, preferAdopted=true) {
-  let recent
-  for (const version of p.versions) for (const [i,item] of version.exports.entries()) {
-    const path=item.availablePath===undefined ? item.path : item.availablePath
-    if (!path) continue
-    const index=i+1
-    const adopted=p.adopted?.name===version.name && p.adopted.index===index
-    const gif={version,index,adopted,path,at:item.at}
-    if (preferAdopted && adopted) return gif
-    if (!recent || (Date.parse(gif.at)||0)>=(Date.parse(recent.at)||0)) recent=gif
-  }
-  return recent
+  const gifs=gifList(p)
+  return (preferAdopted && gifs.find(item=>item.adopted)) || gifs[0]
 }
 
 // 归属按整件作品判定。旧原片和未采用的 GIF 只供查看，不决定作品的分类。
@@ -33,14 +25,12 @@ function matches(p,search) {
 export function pickVersion(p, filter, active, search = '') {
   if (!matches(p,search)) return
   const choice=destination(p)
-  if (filter==='recent' && !p.archivedAt) return p.versions.find(v=>tracking(v,active)) || choice.version
   if (filter===choice.filter) return choice.version
 }
 
 export function mountCollection({node,icon,action,signal,labels,media,timeText,api,refresh,render,openVersion,showProblem}) {
   const filters = document.querySelector('#filters')
   const search = document.querySelector('#work-search')
-  const recents = document.querySelector('#recents')
   const archiveButton = document.querySelector('#archive-work')
   const heading = document.querySelector('#jobbar h1')
   const back = node('button','archive-back','‹  作品')
@@ -105,9 +95,6 @@ export function mountCollection({node,icon,action,signal,labels,media,timeText,a
     document.body.append(dialog)
     dialog.showModal()
   }
-  function gifUrl(gif) {
-    return '/api/gif?name='+encodeURIComponent(gif.version.name)+'&index='+gif.index
-  }
   function cover(v,gif) {
     const tile = node('span','cover')
     if (gif) {
@@ -129,7 +116,7 @@ export function mountCollection({node,icon,action,signal,labels,media,timeText,a
     }
     return tile
   }
-  function card(p,selected,active,compact) {
+  function card(p,selected,active) {
     const last = p.versions.at(-1)
     const tracked = p.versions.find(v=>tracking(v,active))
     const gif=pickGif(p)
@@ -139,21 +126,19 @@ export function mountCollection({node,icon,action,signal,labels,media,timeText,a
     const tile = cover(poster,preview)
     const open = () => openVersion(selected.name)
     const b = action('',p.id,open)
-    b.className = compact ? 'recent' : 'work'
+    b.className = 'work'
     b.title = p.title + (preview ? ' · '+selected.number+' · 导出 '+gif.index : poster !== last ? ' · 封面来自 '+poster.number : '')
     const copy = node('span','copy')
     copy.append(node('strong','',p.title))
     b.append(tile,copy)
-    if (!compact) {
-      if (poster!==selected) tile.append(node('span','stamp',poster.number+' 原片'))
-      const meta = [p.character,p.versions.length>1 && selected.number,timeText(preview ? gif.at : last.started)]
-      copy.append(node('span','meta',meta.filter(Boolean).join(' · ')))
-      if (missingFinal) copy.append(signal('missing','成品 GIF 缺失'))
-      if (!preview && tracked!==last && !available(last)) {
-        copy.append(signal(last.status,labels[last.status]||'待核对'))
-      }
+    if (poster!==selected) tile.append(node('span','stamp',poster.number+' 原片'))
+    const meta = [p.character,p.versions.length>1 && selected.number,timeText(preview ? gif.at : last.started)]
+    copy.append(node('span','meta',meta.filter(Boolean).join(' · ')))
+    if (missingFinal) copy.append(signal('missing','成品 GIF 缺失'))
+    if (!preview && tracked!==last && !available(last)) {
+      copy.append(signal(last.status,labels[last.status]||'待核对'))
     }
-    if (tracked) (compact ? b : copy).append(signal('connecting',(tracked!==selected ? tracked.number+' ' : '')+'跟踪中'))
+    if (tracked) copy.append(signal('connecting',(tracked!==selected ? tracked.number+' ' : '')+'跟踪中'))
     const wrap = node('div','work-tile')
     const more = node('button','work-more','•••')
     more.setAttribute('aria-label','管理 '+p.title)
@@ -162,12 +147,23 @@ export function mountCollection({node,icon,action,signal,labels,media,timeText,a
     bindMenu(wrap,more,() => {
       const items = []
       if (gif) {
-        items.push(...gifCommands(gif.path,()=>{
-          const link=node('a')
-          link.download=p.title+'-'+gif.version.number+'-'+gif.index+'.gif'
-          link.href=gifUrl(gif)
-          link.click()
-        },showProblem,gif.version!==selected ? ' · '+gif.version.number : ''))
+        const list=gifList(p)
+        const use=async({version,index})=>{
+          await api('adopt',{name:version.name,index})
+          await refresh()
+        }
+        const initial=list.findIndex(g=>g.version===gif.version&&g.index===gif.index)
+        items.push(['预览 GIF',()=>showGifs(p,list,{initial})])
+        if(!archived && (!gif.adopted || list.length>1)){
+          items.push([gif.adopted?'更换成品':'设为成品',async()=>{
+            if(list.length>1)return showGifs(p,list,{select:use,initial})
+            try{await use(gif);notice('已设为成品')}catch(e){showProblem(e.message)}
+          }])
+        }
+        items.push(...gifCommands(gif.path,()=>downloadFile(gifUrl(gif),gifName(p,gif)),
+          showProblem,gif.version!==selected ? ' · '+gif.version.number : ''))
+      }else if(!archived && available(selected)){
+        items.push(['导出 GIF 后设为成品',()=>{open();notice('请先导出 GIF，再选为成品')}])
       }
       items.push(['打开作品',open])
       const recent=pickGif(p,false)?.version
@@ -179,7 +175,7 @@ export function mountCollection({node,icon,action,signal,labels,media,timeText,a
         items.push(['查看跟踪中版本 '+tracked.number,()=>openVersion(tracked.name)])
       items.push(['复制作品名',()=>copyText(p.title,showProblem)],
         [archiveLabel(p.archivedAt),() => archive(!p.archivedAt,selected.name)])
-      if (!compact && archived && p.archivedAt)
+      if (archived && p.archivedAt)
         items.push(['删除作品',()=>confirmDelete(p,selected.name),'danger'])
       return items
     })
@@ -196,11 +192,6 @@ export function mountCollection({node,icon,action,signal,labels,media,timeText,a
     },
     empty: () => keyword() ? '暂无相关作品' : archived ? '暂无归档作品'
       : filter==='finished' ? '暂无成品，在已导出的 GIF 旁点「设为成品」' : filter==='pending' ? '暂无草稿' : '暂无已生成作品',
-    recents(projects,{active}) {
-      const items = projects.filter(p=>!p.archivedAt).slice(0,4)
-      recents.parentElement.hidden = !items.length
-      recents.replaceChildren(...items.map(p=>card(p,pickVersion(p,'recent',active),active,true)))
-    },
     list(projects,{active}) {
       heading.textContent=archived ? '已归档' : '作品'
       filters.hidden=archiveButton.hidden=archived
@@ -210,7 +201,7 @@ export function mountCollection({node,icon,action,signal,labels,media,timeText,a
       const term = keyword()
       for (const p of projects) {
         const chosen = pickVersion(p,current(),active,term)
-        if (chosen) found.push(card(p,chosen,active,false))
+        if (chosen) found.push(card(p,chosen,active))
       }
       return found
     },

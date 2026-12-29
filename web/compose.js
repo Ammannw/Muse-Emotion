@@ -205,6 +205,13 @@ export function mountComposer(host, { api, submitted }) {
     menu.hidden = true
     mention.setAttribute('aria-expanded','false')
   }
+  function insertCharacter(name,start=prompt.selectionStart){
+    if(busy())return
+    const space=start && !/\s/.test(prompt.value[start-1]) ? ' ' : ''
+    prompt.setRangeText(space+'@'+name+' ',start,prompt.selectionEnd,'end')
+    changed()
+    prompt.focus()
+  }
   function suggest(typed = false) {
     const end = prompt.selectionStart
     const suffix = prompt.value.slice(0,end).match(/(?<![A-Za-z0-9._-])@([^@\s]*)$/u)
@@ -221,10 +228,7 @@ export function mountComposer(host, { api, submitted }) {
       option.onclick = () => {
         // 只补全所选角色的前缀，保留紧跟在角色名后的动作描述。
         const start = suffix && name.startsWith(suffix[1]) && !names.includes(suffix[1]) ? suffix.index : end
-        const space = start && !/\s/.test(prompt.value[start-1]) ? ' ' : ''
-        prompt.setRangeText(space+'@'+name+' ',start,prompt.selectionEnd,'end')
-        changed()
-        prompt.focus()
+        insertCharacter(name,start)
       }
       menu.append(option)
     }
@@ -482,5 +486,5 @@ export function mountComposer(host, { api, submitted }) {
   }
   controls()
   switchDraft(null,true).catch(e=>{warning.textContent=e.message})
-  return { get needsJobs(){return uncertain&&!sending}, update, revise, newDraft, mountPrompts:style.mountPrompts, focus() { focused = true; prompt.focus() } }
+  return { get needsJobs(){return uncertain&&!sending}, update, revise, newDraft, insertCharacter, flush:drafts.flush, mountPrompts:style.mountPrompts, focus() { focused = true; prompt.focus() } }
 }

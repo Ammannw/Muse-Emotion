@@ -3,6 +3,8 @@ import { sessionViewer } from './collection/production-session.js'
 import { workspaceFetch } from './workspace.js'
 import {setupEnvironment} from './environment.js'
 import { mountComposer } from './compose.js'
+import {mountCharacters} from './creation/characters.js'
+import {mountDirectory} from './directory.js'
 import { ask } from './dialog.js'
 import { mountCutter } from './cutter.js'
 import { revision } from './revision.js'
@@ -124,6 +126,8 @@ const composer=mountComposer($('#composer'),{api,submitted: async name=>{
 }})
 const proxyPanel=setupProxySettings({container:$('#proxy-settings'),api,refresh,node,action})
 composer.mountPrompts($('#prompt-settings'))
+const portraits=mountCharacters({api,refresh,composer})
+const directory=mountDirectory({api,composer})
 if(window.chrome?.webview){
   $('#open-folders').hidden=false
   for(const item of document.querySelectorAll('[data-folder]'))
@@ -133,6 +137,7 @@ $('.settings-tabs').onclick=e=>{
   const tab=e.target.closest('[data-setting]')
   if(!tab)return
   if(tab.dataset.setting==='about')environment.refresh()
+  if(tab.dataset.setting==='directory')directory.refresh()
   for(const b of $('.settings-tabs').children)b.setAttribute('aria-pressed',b===tab)
   for(const panel of document.querySelectorAll('[data-pane]'))panel.hidden=panel.dataset.pane!==tab.dataset.setting
 }
@@ -167,7 +172,7 @@ function render() {
   grid.setAttribute('aria-label',view==='tasks'?'作品':'账号')
   if (!state) return
   catalogWarnings(libraryIssues)
-  if(view==='home')composer.update(state,characters)
+  if(view==='home'){composer.update(state,characters);portraits(characters)}
   accountsUI.update(state)
   proxyPanel.update(state)
   $('#app-version').textContent=state.version||''
@@ -199,10 +204,7 @@ function render() {
     else if(selectedState!==versionState(project,v))openVersion(selected,{follow:following})
     return
   }
-  if(view==='home') {
-    library.recents(projects,state)
-    return
-  }
+  if(view==='home')return
   const items=view==='tasks'?library.list(projects,state):accountsUI.list({pending})
   const focused=grid.contains(document.activeElement)&&document.activeElement.dataset.key
   grid.replaceChildren(...items)
@@ -332,7 +334,7 @@ async function refresh(reloadAccounts = false) {
       e.code==='STUDIO_MISSING' ? {accounts:[],phase:'local',issue:e.message} :
         {accounts:[],phase:'error',issue:e.message,offline:true})
     const [next,all,names]=await Promise.all([accountState,
-      view==='people'||view==='settings'?null:api('projects?report=1'),
+      view==='tasks'||view==='detail'?api('projects?report=1'):null,
       view==='home'?api('characters'):characters])
     if (id !== sequence) return
     state = next
@@ -433,7 +435,6 @@ $('#local').onchange=async e=>{
 $('#home').onclick=()=>{switchView('home');composer.focus()}
 $('#add').onclick=async()=>{if(await composer.newDraft())$('#home').click()}
 $('#tasks').onclick=()=>{library.reset();switchView('tasks')}
-$('#more').onclick=()=>{library.reset();switchView('tasks')}
 $('#settings').onclick=()=>switchView('settings')
 $('#people').onclick=$('#connection').onclick=()=>switchView('people')
 $('#refresh').onclick=()=>refresh(true)

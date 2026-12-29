@@ -24,11 +24,11 @@ test('只有手动选中的可用导出进入成品，补拍中或失败也不�
   assert.equal(pickVersion(project,'archive'),undefined)
 })
 
-test('最近作品可继续跟踪补拍，成品始终打开已选的那一版',()=>{
-  assert.equal(pickVersion(project,'recent','three'),waiting)
+test('已归档的成品只在归档可见，跟踪中的补拍不改变已选版本',()=>{
   assert.equal(pickVersion(project,'finished','three'),adopted)
-  assert.equal(pickVersion(project,'recent'),adopted)
-  assert.equal(pickVersion({...project,archivedAt:'2026-12-28'},'recent','three'),undefined)
+  const archived={...project,archivedAt:'2026-12-28'}
+  assert.equal(pickVersion(archived,'finished','three'),undefined)
+  assert.equal(pickVersion(archived,'archive','three'),adopted)
 })
 
 test('未定稿一律看最新版，旧原片、已有 GIF、跟踪旧版都不改变归属',()=>{

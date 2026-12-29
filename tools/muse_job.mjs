@@ -190,5 +190,9 @@ export async function run(action, folder, manifest) {
   return {action,name:result.name||basename(dir),status,message}
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const {enterWorkspace,program}=await import('../server/paths.mjs')
+  // 从程序目录启动时跟随设置，外部调用方显式指定的工作区继续生效。
+  if(resolve(program)===process.cwd())enterWorkspace()
   run(...process.argv.slice(2)).then(result=>{if(result)console.log(JSON.stringify(result))}).catch(e => { console.error(explanation(e)); process.exitCode = 1 })
+}

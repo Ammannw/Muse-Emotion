@@ -63,7 +63,7 @@
 .co-preview label { display:flex; align-items:center; gap:14px }
 .co-preview select { width:auto; flex:1 }
 #studio:has(.co-talk:not([hidden])) {margin-top:32px}
-#studio:has(.co-talk:not([hidden])) :is(h1,#recent){display:none}
+#studio:has(.co-talk:not([hidden])) :is(h1,#characters){display:none}
 .co-talk {margin-bottom:20px}
 .co-talk h2 {font-size:17px;display:flex;align-items:center;gap:10px}
 .co-talk h2 small,.co-fresh,.co-wait,.co-options small,.co-summary,.co-confirm details {color:var(--sub);font-size:13px;font-weight:400;overflow-wrap:anywhere}

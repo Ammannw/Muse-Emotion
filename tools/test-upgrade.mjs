@@ -11,7 +11,7 @@ import {dirname,join,resolve} from 'node:path'
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version
 const installer=(v,edition='Setup')=>resolve('release','Muse-Emotion-'+v+'-'+edition+'-x64.exe')
 const previous=process.env.MUSE_UPGRADE_FROM || '0.9.4'
-const old=installer(previous),next=installer(version,"Standard")
+const old=installer(previous,previous.startsWith('0.')?'Setup':'Standard'),next=installer(version,'Standard')
 assert.ok(old!==next && existsSync(old) && existsSync(next),'须同时具备原预览安装包和本次安装包')
 using tmp=mkdtempDisposableSync(join(tmpdir(),'muse-upgrade-'))
 const base=tmp.path, app=join(base,'测试 程序'), local=join(base,'Local'), user=join(local,'Muse Video')
@@ -86,7 +86,7 @@ const original=readFileSync(uninstaller)
 writeFileSync(uninstaller,Buffer.concat([original,Buffer.from('\r\n# changed')]))
 run(next,app,/卸载记录/)
 writeFileSync(uninstaller,original)
-const collision=join(app,'desktop','media','README.md')
+const collision=join(app,'server','workspace-folder.mjs')
 mkdirSync(dirname(collision),{recursive:true})
 writeFileSync(collision,'用户已有文件',{flag:'wx'})
 run(next,app,/已有内容同名/)

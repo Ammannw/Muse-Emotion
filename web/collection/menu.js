@@ -1,3 +1,9 @@
+export function downloadFile(url,name) {
+  const link=document.createElement('a')
+  link.href=url
+  link.download=name
+  link.click()
+}
 // 菜单复用当前控件的动作和可用状态。作品卡片的右键和更多按钮共用同一份操作。
 const sources = new WeakMap()
 let dismiss
@@ -127,13 +133,15 @@ function commands(el,report) {
     add(material.querySelector('button:first-child'),'查看素材与用途')
     add(material.querySelector('button:last-child'),'移除素材')
   } else if (saved) {
-    const link=saved.querySelector('a')
-    if (link) items.push(...gifCommands(link.dataset.museGif,()=>link.click(),report))
-    add(saved.querySelector('button'))
+    const link=saved.querySelector('.export-link')
+    if (link) items.push(...gifCommands(link.dataset.museGif,()=>downloadFile(link.dataset.url,link.dataset.filename),report))
+    add(saved.querySelector('.export-actions button'))
   } else if (record) {
     add(record.querySelector('button'))
-  } else if (el.closest('.references a')) {
-    add(el.closest('a'),'下载素材')
+  } else if (el.closest('.references button')) {
+    const button=el.closest('button')
+    add(button,'放大预览')
+    items.push(['下载素材',()=>downloadFile(button.dataset.url,button.dataset.filename)])
   } else if (detail?.querySelector('.source') && el.closest('.focus')) {
     for (const key of ['play','all','add','join','seam']) add(detail.querySelector('[data-do="'+key+'"]'))
     add(detail.querySelector('[data-do=export]'))

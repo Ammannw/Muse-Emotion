@@ -179,7 +179,7 @@ try {
     await server(async url=>{
       await page.goto(url)
       await $('#connection:has-text("请登录")').waitFor()
-      assert.equal(await $('.recent').count(),0)
+      await $('.empty-character').waitFor()
       assert.equal(await $('[data-key=account-import]').count(),0)
       await $('#people').click()
       await $('#settings').click()
@@ -304,15 +304,18 @@ try {
     })
     await server(async url=>{
       await page.goto(url)
-      await $('.recent').filter({hasText:'剪辑实测'}).click()
+      await $('#tasks').click()
+      await $('.work').filter({hasText:'剪辑实测'}).click()
       await $('.export-link').waitFor()
-      const link=await $('.export-link').getAttribute('href')
+      const link=await $('.export-link').getAttribute('data-url')
       assert.ok(readFileSync(gif).equals(Buffer.from(await (await fetch(url+link)).arrayBuffer())))
       assert.deepEqual(deskCmd('accounts').accounts,['工作台演示'])
       await $('#home').click()
-      await $('.recent').filter({hasText:'分段变速'}).click()
+      await $('#tasks').click()
+      await $('[data-filter=video]').click()
+      await $('.work').filter({hasText:'分段变速'}).click()
       await $('.export-link img').evaluate(el=>el.decode())
-      const restored=await $('.export-link').getAttribute('href')
+      const restored=await $('.export-link').getAttribute('data-url')
       assert.ok(readFileSync(edited).equals(Buffer.from(await (await fetch(url+restored)).arrayBuffer())))
       await $('.cut-preview:enabled').waitFor()
       await page.waitForFunction(()=>document.querySelector('video.source')?.readyState>=2)
@@ -322,7 +325,31 @@ try {
     assert.deepEqual(errors,[])
   } finally {await browser.close()}
   console.log('Window, bridge, accounts, private login controls, rename, MP4/MOV/WebM, GIF motion, review, segmented export and reopen verified')
+  // 只替换原生文件夹选择器。安装目录解析、数据复制和重启走实际入口。
+  const parent=join(base,'新位置')
+  mkdirSync(parent)
+  run(node,[...flag,'--input-type=module','-e',`
+    import {workspaceFolder} from './server/workspace-folder.mjs'
+    import {join} from 'node:path'
+    import {workspace} from './server/paths.mjs'
+    const manager=workspaceFolder({root:workspace,config:join(process.env.LOCALAPPDATA,'Muse Video','workspace.json'),pick:async()=>process.argv[1]})
+    await manager.move((await manager.choose()).token)
+  `,parent],{cwd:app})
+  const relocated=join(parent,'Muse Emotion')
+  const moved=join(relocated,'成品','其他','剪辑实测.gif')
+  assert.ok(readFileSync(moved).equals(readFileSync(gif)))
+  assert.deepEqual(deskCmd('accounts').accounts,['工作台演示'])
+  assert.ok(agent('context').projects.some(p=>p.title==='剪辑实测'))
+  await server(async url=>{
+    const info=await (await fetch(url+'/api/workspace')).json()
+    assert.equal(info.path,relocated)
+    assert.ok(!info.readonly)
+  })
+  run(join(app,'Muse Emotion.exe'),['--smoke'])
+  await new Promise(resolve=>setTimeout(resolve,2000))
+  console.log('Relocated workspace, WebView restart and account directory verified')
   run(setup,['--uninstall','--isolated',app])
+  assert.ok(existsSync(moved))
   assert.ok(!existsSync(app),'Program files remain after uninstall')
   assert.ok(existsSync(gif)&&existsSync(join(user,'Accounts','fleet.db')))
   assert.ok(existsSync(edited))

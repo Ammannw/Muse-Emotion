@@ -9,7 +9,7 @@ import { review } from './frames.mjs'
 import {createCatalogReader} from './catalog-cache.mjs'
 import {withUpload} from './ingest.mjs'
 import { importVideo, diagnostics } from './import.mjs'
-import { prepare,roles,inputOf,previewDirect } from './guide.mjs'
+import { prepare,roles,inputOf,previewDirect,addCharacter } from './guide.mjs'
 import { clip, preview, exportGif, adopt, previewFile, exportFile } from './media.mjs'
 import { pipeline } from 'node:stream/promises'
 import { Desk } from './desk.mjs'
@@ -63,11 +63,11 @@ async function video(req, res, root, name) {
 }
 
 // 仅限回环，拒绝跨站写入，不提供凭据、任意路径读取或透传协议。
-export async function serve({ root, open, port = 0, timing, shared=false, prewarm=true }) {
+export async function serve({ root, open, port = 0, timing, shared=false, prewarm=true, folder }) {
   const workspaceId = identify(resolve(root,'..'))
   const accounts = new AccountRequests()
   const readCatalog=createCatalogReader(root)
-  let opening, currentDesk, submitting=false
+  let opening, currentDesk, submitting=false, writes=0
   function get() {
     opening ??= open().then(driver => {
       currentDesk = new Desk(driver, root, timing)
@@ -99,6 +99,7 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
         res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' })
         return res.end(bytes)
       }
+      if(path==='/api/workspace')return json(res,200,folder?.info()??{path:workspace(root),readonly:true})
       if(path==='/api/environment')return json(res,200,await environment())
       if (path === '/api/identity') return json(res,200,{app:'muse-video',version,workspace:workspaceId,store:identify(accountDir),shared})
       if (path.startsWith('/api/video/')) return video(req, res, root, decodeURIComponent(path.slice(11)))
@@ -169,6 +170,18 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
     }
     if (req.method === 'POST') {
       if (req.headers['x-muse-video'] !== '1') return json(res, 403, { error: '缺少本机请求标识' })
+      if(path==='/api/workspace'){
+        if(!folder)throw new VideoError('请从工作台启动后更改目录')
+        const data=await new Request(url+path,{method:'POST',body:req,duplex:'half'}).json()
+        if(data.action==='open')return json(res,200,await folder.open())
+        if(folder.locked)throw new VideoError('工作目录正在切换，请完成后重新打开工作台')
+        if(data.action==='choose')return json(res,200,await folder.choose())
+        if(data.action!=='move')throw new VideoError('未知工作目录操作')
+        if(writes>1||currentDesk?.state().active||currentDesk?.logins.size)
+          throw new VideoError('请等待当前任务完成后再迁移')
+        return json(res,200,await folder.move(data.token))
+      }
+      if(folder?.locked)return json(res,409,{error:'工作目录正在切换，请完成后重新打开工作台'})
       if(path==='/api/environment'){
         const {action}=await new Request(url+path,{method:'POST',body:req,duplex:'half'}).json()
         // HTTP 不接收可执行文件路径或下载地址。通过本机文件选择器确认文件。
@@ -206,6 +219,7 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
           return json(res,202,result)
         }finally{submitting=false}
       }
+      if(path==='/api/characters')return json(res,201,await withUpload(req,form=>addCharacter(root,form)))
       if(path==='/api/import')return json(res,201,await withUpload(req,form=>importVideo(root,form)))
       if(path==='/api/drafts'&&req.headers['content-type']?.startsWith('multipart/form-data')){
         return json(res,200,await withUpload(req,data=>writeDraft(root,JSON.parse(data.get('draft')),data.getAll('files'))))
@@ -257,11 +271,12 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
     json(res, 404, { error: '没有这个入口' })
   }
   const server = createServer((req, res) => {
+    if(req.method==='POST')writes++
     route(req, res).catch(e => {
       if (res.headersSent || res.destroyed) { res.destroy(); return }
       const {status,...body}=httpFailure(root,req.url,e)
       json(res,status,body)
-    })
+    }).finally(()=>{if(req.method==='POST')writes--})
   })
   server.listen(port, '127.0.0.1')
   await once(server, 'listening')

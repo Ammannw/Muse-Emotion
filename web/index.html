@@ -32,10 +32,10 @@
       <h1>今天想做什么表情？<svg viewBox="0 0 34 34"><path d="M14 6Q16 18 27 19Q16 20 14 32Q12 20 1 19Q12 18 14 6"/><path d="M26 0Q27 6 33 7Q27 8 26 14Q25 8 19 7Q25 6 26 0"/></svg></h1>
       <button id="draft-picker" type="button" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"/></svg>草稿</button>
       <div id="composer"></div>
-      <div id="recent" hidden>
-        <div class="toolbar"><h2>最近作品</h2><button id="more">查看作品 <span>›</span></button></div>
-        <div id="recents"></div>
-      </div>
+      <section id="characters" aria-label="角色库">
+        <div class="toolbar"><h2>角色库</h2><button id="character-add">＋ 添加角色</button></div>
+        <div id="portraits"></div>
+      </section>
     </section>
     <section id="browse" hidden>
       <div id="jobbar">
@@ -66,10 +66,16 @@
       <div class="settings-tabs" role="group" aria-label="设置分类">
         <button data-setting="prompts" aria-pressed="true">提示词</button>
         <button data-setting="proxy" aria-pressed="false">代理</button>
+        <button data-setting="directory" aria-pressed="false">工作目录</button>
         <button data-setting="about" aria-pressed="false">关于</button>
       </div>
       <div id="prompt-settings" data-pane="prompts"></div>
       <div id="proxy-settings" data-pane="proxy" hidden></div>
+      <div id="workspace-settings" data-pane="directory" hidden>
+        <h2>工作目录</h2>
+        <div class="workspace-path"><output></output><button id="open-workspace">打开目录</button><button id="change-workspace" class="primary">更改位置</button></div>
+        <p role="status"></p>
+      </div>
       <div class="about-panel" data-pane="about" hidden>
         <div class="app-info"><img alt="" width="62" height="62" src="/mark.svg">
           <div><h2>Muse Emotion <small id="app-version"></small></h2>

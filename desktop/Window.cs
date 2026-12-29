@@ -25,11 +25,15 @@ internal static partial class Launcher {
     internal static readonly string Root = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
     internal static readonly bool Installed = File.Exists(Path.Combine(Root, "installed.flag")) || File.Exists(Path.Combine(Root,"Repair.exe"));
     internal static readonly string UserHome = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Muse Video");
-    internal static readonly string Work = Installed ? Path.Combine(UserHome, "Workspace") : Root;
+    internal static string Work = Installed ? Path.Combine(UserHome, "Workspace") : Root;
     internal static readonly string Runtime = Installed ? Path.Combine(UserHome, "Desktop") : Path.Combine(Root, "desktop", "runtime");
     internal static bool Smoke;
     internal static string Workspace;
     internal static Uri Origin;
+    public sealed class WorkspaceChoice {
+        public string path { get; set; }
+        public string id { get; set; }
+    }
 
     internal static byte[] Resource(string name) {
         using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) {
@@ -58,6 +62,15 @@ internal static partial class Launcher {
         };
         try {
             Directory.CreateDirectory(Runtime);
+            string config = Path.Combine(Installed ? UserHome : Runtime, "workspace.json");
+            if (File.Exists(config)) {
+                var selected = new JavaScriptSerializer().Deserialize<WorkspaceChoice>(File.ReadAllText(config));
+                if (selected == null || String.IsNullOrWhiteSpace(selected.path) || !Path.IsPathRooted(selected.path) ||
+                    String.IsNullOrWhiteSpace(selected.id) || !File.Exists(Path.Combine(selected.path,".muse-workspace")) ||
+                    File.ReadAllText(Path.Combine(selected.path,".muse-workspace")) != selected.id)
+                    throw new InvalidDataException("工作目录不可用。请连接原磁盘，核对 " + config);
+                Work = Path.GetFullPath(selected.path);
+            }
             using (var sha = SHA256.Create())
                 Workspace = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Work.ToLowerInvariant()))).Replace("-", "").ToLowerInvariant();
             int port;

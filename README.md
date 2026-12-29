@@ -1,7 +1,8 @@
 <div align="center">
   <img src="web/mark.svg" alt="" width="66">
   <h1>Muse Emotion</h1>
-  <p><strong>Windows x64　·　v1.0.0</strong></p>
+  <p><strong>Windows x64　·　v1.0.1</strong></p>
+  <p><strong><a href="https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Standard-x64.exe">下载标准版 · 推荐</a></strong>　·　<a href="https://github.com/Ammannw/Muse-Emotion/releases/tag/v1.0.1">全部安装包</a></p>
   <p><a href="desktop/installed.md">使用手册</a>　·　<a href="docs/build-preview.md">从源码构建</a>　·　<a href="handbook/README.md">Agent 指南</a>　·　<a href="CHANGELOG.md">版本记录</a></p>
 </div>
 
@@ -11,11 +12,11 @@
 
 **先聊创意，确认后再生成**　做一张「我才没在等你」时，可以和 Muse 商量好，让小猫听见脚步声先抖一下耳朵，再撇开脸，眼睛却还在偷看。讨论时只发文字，确认方案后才上传所选素材，另开会话生成视频。
 
-**复用角色和画风**　输入 `@` 选角色，拖入图片或视频，指定角色的长相和要参考的动作。内置的[实景表情](handbook/prompts/anime-live.md)风格可以让手绘角色出现在真实场景里。常用的画风、动作要求和提示词都能保存下来，下次接着用。
+**复用角色和画风**　把人设图拖入角色库并命名，之后点头像或输入 `@` 就能选用。还可以拖入图片或视频，指定要参考的动作。内置的[实景表情](handbook/prompts/anime-live.md)风格可以让手绘角色出现在真实场景里。常用的画风、动作要求和提示词都能保存下来，下次接着用。
 
 **逐帧剪辑，预览循环效果**　拖动时间轴选出最传神的几秒，用方向键微调到某一帧。可以拼接多个片段、分段调速，预览从最后一帧回到第一帧的效果，再按需要调整尺寸、帧率和文件大小。
 
-**按作品保存每一版**　同一个创意可以反复尝试，每一版都保留参考素材、发送给 Muse 的提示词、原片和导出参数。看到动作不自然的地方，直接在那一帧写下批注。满意后点「设为成品」，就能在作品页右键复制 GIF，粘贴到聊天窗口。
+**按作品保存每一版**　每一版都保留参考素材、发送给 Muse 的提示词、原片和导出参数。可以逐帧写批注，点导出的 GIF 放大预览。右键作品卡片选择「设为成品」，有多份 GIF 时可用左右键切换预览，选中最满意的一份。成品可右键复制到聊天窗口。
 
 **多账号调度与断点续传**　可以手选账号，也可以让工作台优先使用免费额度，按剩余额度或账号顺序调度。下载中断后，工作台会回到原会话核对附件。文件未变且支持续传时，自动从上次停下的位置继续下载。
 
@@ -27,15 +28,17 @@
 
 ## 下载
 
+一般选**标准版**，自带剪辑和导出所需的媒体工具。已经安装 1.0.0 的用户，关闭工作台后运行新版安装包即可升级。
+
 | Windows x64 | 适合谁 | 包含的组件 |
 | --- | --- | --- |
-| **[标准版 · 推荐](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.0/Muse-Emotion-1.0.0-Standard-x64.exe)** · 46 MB | 下载后直接剪辑和导出 GIF | 工作台、Node、Python、FFmpeg 和 FFprobe |
-| [轻量版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.0/Muse-Emotion-1.0.0-Lite-x64.exe) · 37 MB | 已有 FFmpeg 或暂时只写草稿 | 工作台、Node 和 Python，可按需下载媒体工具 |
-| [离线完整版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.0/Muse-Emotion-1.0.0-Full-x64.exe) · 463 MB | 断网装机或缺少系统组件 | 标准版和微软 WebView2、.NET Framework 4.8 离线安装程序 |
+| **[标准版 · 推荐](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Standard-x64.exe)** · 46 MB | 下载后直接剪辑和导出 GIF | 工作台、Node、Python、FFmpeg 和 FFprobe |
+| [轻量版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Lite-x64.exe) · 37 MB | 已有 FFmpeg 或暂时只写草稿 | 工作台、Node 和 Python，可按需下载媒体工具 |
+| [离线完整版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Full-x64.exe) · 463 MB | 断网装机或缺少系统组件 | 标准版和微软 WebView2、.NET Framework 4.8 离线安装程序 |
 
-三个版本功能相同。关闭工作台后可直接覆盖安装，保留账号、草稿、作品和设置。换回轻量版会移除标准版随附的媒体工具。系统已有 .NET Framework 4.8 和 WebView2 时，三版都可离线安装。登录和在线创作仍需网络及本机 Edge 或 Chrome。
+三个版本功能相同。覆盖安装会保留账号、草稿、作品和设置。换回轻量版会移除标准版随附的媒体工具。系统已有 .NET Framework 4.8 和 WebView2 时，三版都可离线安装。登录和在线创作仍需网络及本机 Edge 或 Chrome。
 
-[校验文件](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.0/SHA256SUMS.txt)　·　[FFmpeg 对应源码](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.0/FFmpeg-Source.zip)　·　[第三方许可](THIRD_PARTY_NOTICES.md)
+[校验文件](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/SHA256SUMS.txt)　·　[FFmpeg 对应源码](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/FFmpeg-Source.zip)　·　[第三方许可](THIRD_PARTY_NOTICES.md)
 
 <details>
 <summary>安装与使用</summary>
@@ -44,6 +47,7 @@
 
 升级前先退出工作台。旧版网页草稿需用原浏览器资料和原地址打开一次，迁入后即可在「创作 → 草稿」继续编辑。
 
+- **保存常用角色**　在「创作」页把 PNG、JPG 或 WebP 人设图拖到角色库，命名后点头像即可使用。
 - **用现成视频做表情**　打开「作品 → 导入视频」，拖动时间轴两端选段，按空格预览。
 - **和 Muse 一起创作**　在「创作」输入想法，按 Enter 讨论。点「生成视频」核对方案和发送稿，确认后才会提交。
 - **把创意交给 Agent**　请它先读[工作台说明书](handbook/README.md)和[创作规范](创作规范.md)，再从已有作品或新创意开始。
@@ -57,7 +61,7 @@
 
 - 在「设置 → 代理」选择默认网络，再到「账号」打开无痕窗口登录。工作台核对身份并自动保存。遇到本人确认或工作区暂不可用，保留原窗口，完成官网验证后点「重新检查」。
 - 添加账号、重新登录、新连接成功后各查一次额度，实际使用前后也会更新。自动调度优先使用已知的免费套餐，支持按余量或顺序选择。讨论也可能消耗额度，具体用量以 Muse 为准。
-- 安装版沿用 `%LOCALAPPDATA%\Muse Video\Workspace` 保存作品，账号库位于同级 `Accounts`。源码版使用项目目录存放作品。卸载保留用户数据。
+- 安装版默认在 `%LOCALAPPDATA%\Muse Video\Workspace` 保存作品，账号库位于同级 `Accounts`。源码版默认使用项目目录。在「设置 → 工作目录」点「更改位置」，选择新位置后确认迁移。工作台会新建 `Muse Emotion` 子目录，复制并校验文件。完成后重新打开工作台，原文件和账号库保留在原位。
 - 反馈问题时请隐去个人信息。请勿提交账号库、登录凭据、代理地址、素材或原始回执。服务只对本机开放。账号连接使用 Muse 网页能力，官网变更可能影响登录、用量和取片。
 
 </details>
