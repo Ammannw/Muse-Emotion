@@ -114,8 +114,7 @@ export class ProductionPool {
     const account=resolveAccount(this.driver.accounts(),receipt(directory(this.root,name)))
     if([...this.claims.values()].includes(account.id))throw new VideoError('原账号正在制作另一条任务，请稍后核对会话')
     if(![...this.desks.values()].includes(this.control))return this.control.session(name)
-    const desk=this.attach(new Desk(this.driver,this.root,{...this.timing,book:this.book,sharedDriver:true}))
-    try { return await desk.session(name) } finally { await desk.close() }
+    return this.temporary(desk=>desk.session(name))
   }
 
   recover(name) {
@@ -141,7 +140,17 @@ export class ProductionPool {
     return desk.pause(name)
   }
 
-  discuss(input, fn) { return this.control.discuss(input, fn) }
+  async discuss(input,fn) {
+    if(input.action==='send')this.requireSlot()
+    if(![...this.desks.values()].includes(this.control))return this.control.discuss(input,fn)
+    return this.temporary(desk=>desk.discuss(input,fn))
+  }
+
+  // 讨论和会话核对不创建制作回执，临时连接用完立即归还。
+  async temporary(operation) {
+    const desk=this.attach(new Desk(this.driver,this.root,{...this.timing,book:this.book,sharedDriver:true}))
+    try { return await operation(desk) } finally { await desk.close() }
+  }
   connect(alias) { return this.control.connect(alias) }
   disconnect() { return this.control.disconnect() }
   checkQuota(alias) { return this.control.checkQuota(alias) }

@@ -87,3 +87,18 @@ test('暂停后立即归还账号，恢复仍受并行数和原账号互斥约�
   assert.equal(both.filter(x=>x.status==='fulfilled').length,1)
   assert.equal(pool.state().activeTasks.length,1)
 })
+
+test('制作中可用另一个账号讨论草稿，既不打断原任务也不借用占用的账号',async t=>{
+  const temp=mkdtempDisposableSync(join(tmpdir(),'muse-discuss-'))
+  const d=driver(),pool=new ProductionPool(d,temp.path)
+  t.after(async()=>{await pool.close();temp.remove()})
+  const prompt=join(temp.path,'prompt.txt')
+  writeFileSync(prompt,'test')
+  await pool.configure({maxParallel:2})
+  await pool.send('first',{alias:'甲',title:'test',prompt,inputs:[]})
+  const discuss=alias=>pool.discuss({alias,action:'send',step:0},async(_,a)=>({status:'replied',alias:a.alias}))
+  await assert.rejects(discuss('甲'),/另一条任务/)
+  assert.equal((await discuss('乙')).alias,'乙')
+  assert.deepEqual(pool.state().activeTasks,['first'])
+  assert.deepEqual([...d.connected],['a'])
+})
