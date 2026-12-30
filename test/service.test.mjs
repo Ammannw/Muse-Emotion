@@ -142,3 +142,73 @@ test('最后一个客户端退出后监督器保留进行中任务，终态后�
     env:{...process.env,MUSE_VIDEO_ACCOUNTS:'accounts',MUSE_VAULT_BACKEND:'env',MUSE_VAULT_KEY:randomBytes(32).toString('hex'),
       NODE_OPTIONS:'--import='+pathToFileURL(preload).href}})
 })
+
+test('后台异常终止后重开，原回执只续查不补发，正常退出不误报', {timeout:30000},async t=>{
+  const tmp=mkdtempDisposableSync(join(tmpdir(),'me-crash-'))
+  const root=tmp.path, preload=join(root,'local.mjs')
+  // 保留真实账号库锁、桌面进程、服务管道与 HTTP，只替换隔离进程里的上游。
+  writeFileSync(preload,`
+    import {ProductionPool} from '${new URL('../server/production-pool.mjs',import.meta.url).href}'
+    import {writeFileSync,existsSync,readFileSync} from 'node:fs'
+    process.chdir=()=>{}
+    ProductionPool.prototype.start=function(){
+      const driver=this.driver
+      driver.accounts=()=>[{id:'mock',alias:'测试'}]
+      driver.quota=async()=>({planType:'FREE',usedPercent:0})
+      driver.warm=driver.drop=driver.ping=async()=>{}
+      Object.defineProperty(driver,'fleet',{value:{
+        protocolSessions:async()=>({sessions:[]}),protocol:{ensureGroupSession:async()=>'isolated'},
+        async protocolChatHistory(id,sessionId){
+          const events=existsSync('sent')?[{role:'user',seq:1,text:readFileSync('sent','utf8'),files:[]},
+            {role:'assistant',seq:2,text:'制作状态：明确失败',isFinalReply:true,files:[]}]:[]
+          return {events,sessionId,maxSeq:events.length}
+        },
+        async sendProtocolChat(id,{text}){writeFileSync('sent',text,{flag:'wx'});return {sent:true}}
+      }})
+      setInterval(()=>{if(existsSync('crash')&&!existsSync('crashed')){
+        writeFileSync('crashed','1');process.exit(77)
+      }},30).unref()
+    }
+  `)
+  const env={...process.env,MUSE_VIDEO_ACCOUNTS:join(root,'accounts'),MUSE_VIDEO_PORT:'0',
+    MUSE_VAULT_BACKEND:'env',MUSE_VAULT_KEY:randomBytes(32).toString('hex'),NODE_OPTIONS:'--import='+pathToFileURL(preload).href}
+  const start=async()=>{
+    const p=spawn(process.execPath,[resolve('server/index.mjs'),'--desktop'],{cwd:root,env,windowsHide:true})
+    p.done=once(p,'exit')
+    t.after(async()=>{p.stdin.end();await p.done})
+    const [line]=await Promise.race([once(createInterface({input:p.stdout}),'line'),p.done])
+    const url=String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
+    assert.ok(url,String(line))
+    p.api=async(path,body)=>{
+      const response=await fetch(url+'/api/'+path,body?{method:'POST',body,headers:{'X-Muse-Video':'1'}}:{})
+      const data=await response.json()
+      assert.ok(response.ok,data.error)
+      return data
+    }
+    return p
+  }
+  try{
+    const a=await start(), form=new FormData()
+    form.set('prompt','模拟制作');form.set('name','interrupted')
+    assert.equal((await a.api('jobs',form)).status,'unconfirmed')
+    const receipt=()=>readFileSync(join(root,'runs/interrupted/receipt.json'),'utf8')
+    const before=receipt()
+    writeFileSync(join(root,'crash'),'1')
+    assert.equal((await a.done)[0],2)
+    const b=await start()
+    try{
+      const state=await b.api('state')
+      assert.deepEqual(state.activeTasks,[])
+      assert.equal(state.jobs[0].status,'paused')
+      assert.equal(state.jobs[0].tracking,false)
+      const result=await b.api('control',JSON.stringify({action:'resume',name:'interrupted'}))
+      assert.equal(result.status,'failed')
+      assert.equal(receipt(),before)
+      assert.match(state.jobs[0].message,/中断.*续查/)
+    }finally{b.stdin.end();await b.done}
+    assert.equal((await b.done)[0],0)
+    assert.equal(existsSync(join(root,'accounts/fleet.lock')),false)
+    const {recentFailures}=await import('../server/diagnostics.mjs')
+    assert.deepEqual(recentFailures(join(root,'runs')).map(x=>x.code),['SERVICE_DISCONNECTED'])
+  }finally{t.after(()=>tmp.remove())}
+})

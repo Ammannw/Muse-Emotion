@@ -141,7 +141,6 @@ export class ProductionPool {
   }
 
   async discuss(input,fn) {
-    if(input.action==='send')this.requireSlot()
     if(![...this.desks.values()].includes(this.control))return this.control.discuss(input,fn)
     return this.temporary(desk=>desk.discuss(input,fn))
   }

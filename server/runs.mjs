@@ -94,7 +94,10 @@ export function jobs(root, active, observe) {
         observe?.check(()=>watcherAlive(report.watcher,activeSet)===tracking)
       if (!report.status && hasVideo) status = 'downloaded'
       else if (!hasVideo && status === 'downloaded') status = 'missing'
-      else if (tracking===false && pending.has(status)) status = 'paused'
+      else if (tracking===false && pending.has(status)) {
+        status = 'paused'
+        report.message=['本机跟踪已中断，请从原任务续查，勿重复提交',report.message].filter(Boolean).join(' · ')
+      }
       else if (!report.status) {
         const final=join(dir, 'final-check.json')
         observe?.file(final)

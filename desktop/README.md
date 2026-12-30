@@ -6,7 +6,7 @@
 
 ## 服务归属
 
-- 窗口用隐藏进程执行 `node --disable-warning=ExperimentalWarning server/index.mjs --desktop`。桌面、网页启动器和配套命令通过同一个本机管道登记使用期。后台按账号目录复用，并核对版本和工作区。临时命令先退出，窗口仍可使用。关闭最后一个入口后释放端口及账号库。关闭中的服务会完成清理后再让新入口接手。
+- 窗口用隐藏进程执行 `node --disable-warning=ExperimentalWarning server/index.mjs --desktop`。桌面、网页启动器和配套命令通过同一个本机管道登记使用期。后台按账号目录复用，并核对版本和工作区。临时命令先退出，窗口仍可使用。关闭最后一个入口后，后台仍会跟踪正在提交或查询的任务，全部结束或暂停后才释放端口和账号库。后台意外退出时，重开后请从原任务续查，避免重复提交。关闭中的服务会完成清理后再让新入口接手。
 - 后台绑定本机端口。目标端口被其他程序占用时改用空闲端口，命令行从工作区读取实际地址。启动器按 UTF-8 读取就绪消息，向 `/api/identity` 核对工作区和版本，再检查创作输入框与导航。再次启动优先使用上次成功的端口。工作区草稿可跨端口读取。旧版浏览器草稿首次接手时需从原浏览器资料和原地址打开。
 - 千万不要把本机服务暴露给局域网。工作区摘要用来识别误占端口，不能认证不受信任的本机程序。
 
@@ -26,8 +26,11 @@ npm run package
 npm run test:all
 npm run test:repair
 npm run test:media-install
-npm run test:install
-# 同目录保留上次预览版安装包时
+foreach ($edition in 'Lite','Standard','Full') {
+    npm run test:install -- $edition
+    if ($LASTEXITCODE) { throw $edition }
+}
+# 按 docs/build-preview.md 准备首次发布的 1.0.1 标准版
 npm run test:upgrade
 ```
 

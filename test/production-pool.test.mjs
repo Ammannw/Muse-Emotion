@@ -102,3 +102,28 @@ test('制作中可用另一个账号讨论草稿，既不打断原任务也不�
   assert.deepEqual(pool.state().activeTasks,['first'])
   assert.deepEqual([...d.connected],['a'])
 })
+
+test('制作满额仍可用空闲账号讨论，禁止争用含讨论在内的在用账号',async t=>{
+  const temp=mkdtempDisposableSync(join(tmpdir(),'me-full-discuss-'))
+  const d=driver(),pool=new ProductionPool(d,temp.path)
+  t.after(async()=>{await pool.close();temp.remove()})
+  const prompt=join(temp.path,'prompt.txt')
+  writeFileSync(prompt,'test')
+  const send=(name,alias)=>pool.send(name,{alias,title:name,prompt,inputs:[]})
+  const discuss=(alias,fn=async(_,a)=>a.alias)=>pool.discuss({alias,action:'send',step:0},fn)
+  await send('first','甲')
+  assert.equal(await discuss('乙'),'乙')
+  await assert.rejects(send('blocked','乙'),/最大并行/)
+  await pool.configure({maxParallel:2})
+  await send('second','乙')
+  await assert.rejects(discuss('乙'),/另一条任务/)
+  const done=Promise.withResolvers(),started=Promise.withResolvers()
+  const held=discuss('丙',async()=>{started.resolve();await done.promise;return '丙'})
+  try{
+    await Promise.race([started.promise,held])
+    await assert.rejects(discuss('丙'),/另一条任务/)
+    assert.deepEqual(pool.state().activeTasks,['first','second'])
+  }finally{done.resolve();await held}
+  assert.equal(await discuss('丙'),'丙')
+  assert.deepEqual([...d.connected],['a','b'])
+})

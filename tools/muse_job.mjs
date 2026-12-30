@@ -27,6 +27,8 @@ export async function request(path, body) {
   if ((path==='/api/jobs/free'||path==='/api/jobs/deliver') && res.status===404)
     throw new VideoError('请升级并重新打开工作台，旧版不支持仅用免费额度，未自动改用普通提交')
   const data = await res.json()
+  if (!res.ok && data.code==='REFERENCE_CHECK')
+    throw new VideoError('尚未发送给 Muse。'+data.error+' 核对无误后，可在清单中加入 '+JSON.stringify({referenceChecked:data.error})+' 中的字段，再执行原命令。')
   if (!res.ok) throw new VideoError(data.error || '工作台请求失败')
   return data
 }
@@ -116,6 +118,7 @@ async function remote(action, dir, plan) {
     form.set('name', name)
     form.set('alias', plan.alias || '')
     form.set('mode','agent')
+    if(plan.referenceChecked)form.set('referenceChecked',plan.referenceChecked)
     for (const key of ['request','character','parent']) if (plan[key]) form.set(key,plan[key])
     if (plan.fork) form.set('fork','1')
     form.set('title', plan.title || name)
@@ -128,7 +131,6 @@ async function remote(action, dir, plan) {
     const route = action==='submit' && !plan.singleAttempt ? '/api/jobs/deliver' :
       action==='submit'||plan.freeOnly===true ? '/api/jobs/free' : '/api/jobs'
     result = await request(route, form)
-    if(result.warning)console.error(result.warning)
     if (action === 'send') {
       await sleep(3500)
       const state = await request('/api/state')

@@ -88,10 +88,10 @@ export function mountComposer(host, { api, submitted }) {
     const unavailable=!state?.accounts?.some(a=>{const info=state.accountInfo?.find(x=>x.alias===a);return !info?.needsLogin&&!info?.signingIn})
     const missing=unavailable||alias.selectedOptions[0]?.disabled||changedAccount(state,choice)
     alias.disabled = busy() || !!talk.value || !state?.accounts?.length
-    const blocked=busy()||!style.selected||taskFull()||talk.waiting
-    generate.disabled=blocked||unavailable||!(prompt.value.trim()||talk.reply)
+    const blocked=busy()||!style.selected||talk.waiting
+    generate.disabled=blocked||taskFull()||unavailable||!(prompt.value.trim()||talk.reply)
     send.disabled=blocked||(!talk.value&&!!missing)||!prompt.value.trim()
-    send.title=taskFull()?`已达到最大并行制作数（${state?.policy?.maxParallel ?? 1}）`:talk.waiting?'等待上一轮回复':
+    send.title=talk.waiting?'等待上一轮回复':
       !talk.value&&missing?state?.issue||'请检查账号':'Enter 仅发送文字给 Muse，素材将在确认生成时上传'
     prompt.placeholder=talk.value?'继续讨论，或确认方案生成视频…':'描述你的想法，或拖入参考素材…'
     alias.title=talk.value?'讨论锁定在 '+discussionName(state,talk.value)+'，生成前可另选制作账号':'讨论账号 · '+(alias.selectedOptions[0]?.text||'')
@@ -400,7 +400,21 @@ export function mountComposer(host, { api, submitted }) {
       controls()
       return
     }
-    try { result = await api('jobs/deliver',formData) }
+    try {
+      try { result=await api('jobs/deliver',formData) }
+      catch(err){
+        if(err.code!=='REFERENCE_CHECK')throw err
+        const proceed=await ask('请核对动作参考',err.message+' 还没有发送给 Muse。','核对后继续')
+        if(!proceed){
+          sending=uncertain=false
+          controls()
+          save()
+          return
+        }
+        formData.set('referenceChecked',err.message)
+        result=await api('jobs/deliver',formData)
+      }
+    }
     catch (err) {
       sending = false
       uncertain = !err.status
@@ -410,7 +424,7 @@ export function mountComposer(host, { api, submitted }) {
       return
     }
     reset()
-    await submitted(result.name,result.warning)
+    await submitted(result.name)
   }
 
   function update(next, characterNames) {

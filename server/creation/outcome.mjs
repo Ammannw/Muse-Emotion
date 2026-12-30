@@ -8,8 +8,13 @@ const statusLine=/^制作状态[：:] *([^\r\n]+)$/m
 // 没有状态行的外部稿也可能收到最终校验结果。只认明确的本轮拒绝，不把风险提示当失败。
 function rejected(text){
   const body=text.replace(/[*_]/g,'').trim()
-  return /^(?:本次)?制作失败[，,。].{0,40}(?:未产出|未生成|没有|无)\s*(?:MP4|视频|成片)/i.test(body) &&
-    /(?:参数校验(?:阶段)?(?:被拒|失败|未通过)|reference video \d+ is [\d.]+ s long, \d+ frames at 24 fps)/i.test(body)
+  // 限定为本轮结果句，排除引用、历史叙述、条件句与仍在进行的回复。
+  const clauses=body.split(/[。！？；，,;!\n]/).map(s=>s.trim().replace(/^(?:\d+[.、]\s*)?(?:失败原因|原因)[：:]\s*/,''))
+  const current=/^(?:本次|本轮|当前)?(?:制作失败|未产出|未生成|没有|无|参数校验|未进入(?:实际)?生成)/
+  if(!current.test(clauses[0]) || /(?:正在生成|仍在生成|已重新提交)/.test(body))return false
+  const rejectedInput=clauses.some(s=>/^(?:本次|本轮|当前)?参数校验(?:阶段)?(?:被拒绝?|失败|未通过|不通过|未能通过)(?:$|[：:（(\s])/.test(s))
+  const noOutput=clauses.some(s=>/^(?:本次|本轮|当前)?(?:(?:未产出|未生成|没有|无)\s*(?:MP4|视频|成片)|未进入(?:实际)?生成)(?:$|[：:（(\s])/i.test(s))
+  return noOutput && (rejectedInput || /^制作失败/.test(body) && /reference video \d+ is [\d.]+ s long, \d+ frames at 24 fps/i.test(body))
 }
 
 // 自动再制作的证据比状态展示严格。新一轮、迟到视频、进度或含糊结论都先交给人核对。

@@ -490,7 +490,7 @@ export class Desk {
       }
       this.task = { name, dir, data, delivery, automatic: !plan.alias }
       this.stage = 'confirm'
-      const result = this.record('unconfirmed',plan.warning,undefined,{recordIncident:false})
+      const result = this.record('unconfirmed')
       this.nextPoll = Date.now() + Math.min(3000, this.poll)
       return result
     } finally {

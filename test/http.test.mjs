@@ -76,3 +76,101 @@ test('本地真实 HTTP 从表单到回片，重连不重复提交，刷新不�
   assert.equal((await get('/api/video/demo%2F..')).status, 409)
   assert.equal((await get('/api/video/demo/receipt.json')).status, 409)
 })
+
+test('实际发送前提示核验，取消不产回执，核对后只发一次，重复确认不会重投',async t=>{
+  const {mediaTools}=await import('../server/environment.mjs')
+  t.mock.method(mediaTools,'locate',async()=>null)
+  const dir=mkdtempDisposableSync(join(tmpdir(),'me-preflight-'))
+  let sent=0,warm=0
+  const app=await serve({root:dir.path,prewarm:false,open:async()=>({
+    accounts:()=>[{id:'x',alias:'甲'}],async warm(){warm++},async drop(){},async close(){},async ping(){},
+    async quota(){return {planType:'FREE',usedPercent:0}},
+    fleet:{uploads:{saveBuffer:async()=>({id:'m'})},protocolSessions:async()=>({sessions:[]}),
+      protocol:{ensureGroupSession:async()=>'test'},protocolChatHistory:async()=>({sessionId:'test',events:[],maxSeq:0}),
+      async sendProtocolChat(){sent++;return {sent:true}}}
+  })})
+  t.after(async()=>{await app.close();dir.remove()})
+  const form=new FormData()
+  form.set('name','preflight');form.set('prompt','时长：2.93 秒')
+  form.append('files',new Blob(['fixture'],{type:'video/mp4'}),'ref.mp4')
+  const post=()=>fetch(app.url+'/api/jobs/deliver',{method:'POST',headers:{'X-Muse-Video':'1'},body:form})
+  const first=await post()
+  assert.equal(first.status,409)
+  const {error:referenceWarning,code}=await first.json()
+  assert.equal(code,'REFERENCE_CHECK')
+  assert.match(referenceWarning,/2\.93.*缺少媒体工具/)
+  assert.equal(warm,0);assert.equal(sent,0)
+  assert.ok(!readdirSync(dir.path).includes('preflight'))
+  form.set('referenceChecked',referenceWarning)
+  form.set('prompt','生成约 3 秒')
+  const changed=await (await post()).json()
+  assert.equal(changed.code,"REFERENCE_CHECK")
+  assert.match(changed.error,/3 秒/)
+  assert.equal(sent,0)
+  form.set('referenceChecked',changed.error)
+  const ok=await post()
+  assert.equal(ok.status,202,await ok.text())
+  assert.equal((await post()).status,409)
+  assert.equal(sent,1)
+})
+
+test('发包前连接中断在 HTTP 和连接层合计只记一次，保留操作名',async t=>{
+  const {recentFailures}=await import('../server/diagnostics.mjs')
+  const dir=mkdtempDisposableSync(join(tmpdir(),'me-connect-'))
+  const app=await serve({root:dir.path,prewarm:false,open:async()=>({
+    accounts:()=>[{id:'x',alias:'甲'}],async warm(){throw Object.assign(Error('private'),{code:'TIMEOUT'})},
+    async quota(){return {planType:'FREE',usedPercent:0}},async drop(){},async close(){}
+  })})
+  t.after(async()=>{await app.close();dir.remove()})
+  const form=new FormData()
+  form.set('alias','甲');form.set('prompt','test')
+  const res=await fetch(app.url+'/api/jobs',{method:'POST',headers:{'X-Muse-Video':'1'},body:form})
+  assert.equal(res.status,503)
+  assert.deepEqual(recentFailures(dir.path).map(x=>[x.code,x.operation]),[['TIMEOUT','gateway.connect']])
+})
+
+test('外部清单通过真实命令核对时长，首次拦在本机，确认后只发送一次',async t=>{
+  const {mediaTools}=await import('../server/environment.mjs')
+  const {writeFileSync,existsSync}=await import('node:fs')
+  const {execFile}=await import('node:child_process')
+  const {promisify}=await import('node:util')
+  const {fileURLToPath}=await import('node:url')
+  const {accountDir}=await import('../server/paths.mjs')
+  t.mock.method(mediaTools,'locate',async()=>null)
+  const dir=mkdtempDisposableSync(join(tmpdir(),'me-cli-check-'))
+  const root=join(dir.path,'runs')
+  let sent=0
+  const events=[]
+  const app=await serve({root,prewarm:false,open:async()=>({
+    accounts:()=>[{id:'x',alias:'甲'}],async warm(){},async drop(){},async close(){},async ping(){},
+    async quota(){return {planType:'FREE',usedPercent:0}},
+    fleet:{uploads:{saveBuffer:async()=>({id:'m'})},protocolSessions:async()=>({sessions:[]}),
+      protocol:{ensureGroupSession:async()=>'test'},protocolChatHistory:async()=>({sessionId:'test',events,maxSeq:events.length}),
+      async sendProtocolChat(id,{text}){
+        sent++
+        events.push({seq:1,role:'user',text,files:[{name:'ref.mp4',byteLen:7}]},
+          {seq:2,role:'assistant',text:'参数校验不通过，未进入实际生成。',isFinalReply:true,files:[]})
+        return {sent:true}
+      }}
+  }),timing:{poll:15}})
+  t.after(async()=>{await app.close();dir.remove()})
+  const plan={title:'核验',request:'动作',prompt:'prompt.txt',inputs:[{path:'ref.mp4',name:'ref.mp4',role:'动作参考',mime:'video/mp4'}]}
+  writeFileSync(join(dir.path,'prompt.txt'),'生成约 2.93 秒')
+  writeFileSync(join(dir.path,'ref.mp4'),'fixture')
+  const invoke=async()=>{
+    writeFileSync(join(dir.path,'manifest.json'),JSON.stringify(plan))
+    const cmd=fileURLToPath(new URL('../tools/muse_job.mjs',import.meta.url))
+    try {return await promisify(execFile)(process.execPath,[cmd,'submit','runs/cli','manifest.json'],{
+      cwd:dir.path,windowsHide:true,timeout:12000,env:{...process.env,MUSE_VIDEO_ACCOUNTS:accountDir,MUSE_VIDEO_PORT:new URL(app.url).port}
+    })}catch(e){return e}
+  }
+  const first=await invoke()
+  assert.match(first.stderr,/尚未发送给 Muse.*2\.93.*referenceChecked/)
+  assert.equal(existsSync(join(root,'cli/receipt.json')),false)
+  assert.equal(sent,0)
+  plan.referenceChecked=JSON.parse(first.stderr.match(/\{"referenceChecked":.*?\}/)[0]).referenceChecked
+  const last=await invoke()
+  assert.equal(last.code,2,last.stderr)
+  assert.equal(JSON.parse(last.stdout).status,'failed')
+  assert.equal(sent,1)
+})

@@ -1,7 +1,8 @@
 import {spawn} from 'node:child_process'
 import {enterWorkspace} from './paths.mjs'
 import {acquireService} from './connection/service.mjs'
-import {explanation} from './desk.mjs'
+import {join} from 'node:path'
+import {explanation,reportFailure} from './diagnostics.mjs'
 
 enterWorkspace()
 try {
@@ -26,7 +27,8 @@ try {
   }
   if(service.closed)service.closed.then(()=>{
     if(!closing){
-      console.error('工作台服务已断开')
+      const failure=Object.assign(Error('工作台服务已断开'),{code:'SERVICE_DISCONNECTED'})
+      console.error(reportFailure(join(process.cwd(),'runs'),'disconnect',failure,{operation:'service.pipe'}))
       process.exitCode=2
       process.stdin.pause()
     }

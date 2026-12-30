@@ -350,3 +350,32 @@ test('心跳超时按实际操作登记，重连计数与详细提示可在诊�
   assert.doesNotMatch(JSON.stringify(row),/secret/)
   assert.equal(desk.state().phase,'retrying')
 })
+
+test('本轮拒绝语序或标点改变时释放任务，不把假设、历史、引用和进度当成终态',async t=>{
+  const {desk,events,plan,root,log}=setup(t)
+  await desk.send('declined',{...plan,replyFormat:'status-line',delivery:true})
+  for(const text of ['如果参数校验未通过，本次未产出 MP4。','上次参数校验失败，未产出 MP4。本次正在生成。','> 参数校验失败，未进入实际生成，本次未产出 MP4。','制作失败，未产出 MP4。若参数校验失败，请先检查。']){
+    events.push({role:'assistant',seq:events.length+1,text,isFinalReply:true,files:[]})
+    await desk.tick('poll')
+    assert.equal(desk.state().active,'declined',text)
+  }
+  for(const text of ['参数校验失败，未进入实际生成，本次未产出 MP4。','制作失败，未产出 MP4。参数校验不通过，未进入实际生成。','本次参数校验未通过，未进入实际生成。']){
+    events.splice(1,events.length-1,{role:'assistant',seq:2,text,isFinalReply:true,files:[]})
+    if(desk.state().active)await desk.tick('poll')
+    else await desk.resume('declined')
+    assert.equal(jobs(root)[0].status,'failed',text)
+    assert.equal(desk.state().active,null)
+    assert.equal(jobs(root)[0].retryReason,false)
+  }
+  assert.equal(log.filter(x=>x.startsWith('send')).length,1)
+})
+
+test('跟踪期间登录过期仍保留诊断明细，不会按网络故障重投',async t=>{
+  const {desk,driver,root,plan}=setup(t)
+  const {recentFailures}=await import('../server/diagnostics.mjs')
+  await desk.send('expired',plan)
+  driver.fleet.protocolChatHistory=async()=>{throw Object.assign(Error('private'),{code:'AUTH_EXPIRED'})}
+  await desk.tick('poll')
+  assert.equal(jobs(root)[0].status,'paused')
+  assert.deepEqual(recentFailures(root).map(r=>[r.code,r.operation]),[['AUTH_EXPIRED','chat.history']])
+})

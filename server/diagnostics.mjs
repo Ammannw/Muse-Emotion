@@ -7,6 +7,7 @@ import { authExpired, network } from './connection/bridges.mjs'
 // 便于区分超时、网关断开、登录失效和桥接进程退出。
 const scenes = {
   general: ['工作台','操作失败，请查看历史诊断'],
+  disconnect: ['后台断开','工作台服务已断开，请重新打开工作台并续查原任务'],
   startup: ['后台启动','工作台启动失败，请检查运行组件和工作区'],
   shutdown: ['后台退出','工作台退出时发生错误，请检查本地工作区'],
   connection: ['后台连接','后台连接失败，请查看历史诊断'],
@@ -119,13 +120,16 @@ function messageFor(scene,kind) {
   return detail ? label+'失败，'+detail : fallback
 }
 
+// 同一异常经连接层上抛到 HTTP 时，沿用已经记录的现场和提示。
+const recorded=new WeakMap()
 export function reportFailure(root,scene,error,context={}) {
   if (typeof scene!=='string' || !Object.hasOwn(scenes,scene)) scene = 'general'
   const business = error instanceof VideoError
   const cause = business ? error.cause : error
   if (business && !cause) return error.message
   const known = expected(cause)
-  if (known && !(scene==='tracking' && context.operation)) return business ? error.message : known
+  const tracking=scene==='tracking' && context.operation
+  if (known && !tracking && !network.has(cause?.code)) return business ? error.message : known
   const kind = known ? 'connection' : reason(cause)
   const message = business ? error.message : known ?? messageFor(scene,kind)
   try {
@@ -134,6 +138,7 @@ export function reportFailure(root,scene,error,context={}) {
     const line = JSON.stringify({at:new Date().toISOString(),scene,kind,...failureMetadata(error,context)})+'\n'
     if (logSize(file)+Buffer.byteLength(line)>maxBytes) renameSync(file,join(root,previous))
     appendFileSync(file,line,{mode:0o600})
+    if(context.operation && error instanceof Error)recorded.set(error,message)
     return message
   } catch {
     return message+'（本地诊断记录写入失败，请检查 runs 目录）'
@@ -144,9 +149,11 @@ export function httpFailure(root,url,error) {
   const status = error instanceof VideoError ? 409 :
     error instanceof SyntaxError || error instanceof URIError ? 400 :
     error?.code==='ENOENT' ? 404 : 503
+  const previous=recorded.get(error)
+  recorded.delete(error)
   return {
     status,
-    error: reportFailure(root,sceneFor(url),error),
+    error: previous ?? reportFailure(root,sceneFor(url),error),
     code: ['STUDIO_MISSING','MEDIA_REQUIRED'].includes(error?.code) ? error.code : undefined
   }
 }

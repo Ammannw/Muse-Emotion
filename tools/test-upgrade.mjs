@@ -9,11 +9,15 @@ import {tmpdir} from 'node:os'
 import {basename,dirname,join,resolve} from 'node:path'
 
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version
+const baseline='1.0.1'
+const originalDigest='33156be33577a1bb2b6e63e7bf9cc97b2dfc7e9792080035b4c6ce6ae0771d93'
 const installer=(v,edition='Setup')=>{
   const name='Muse-Emotion-'+v+'-'+edition+'-x64.exe'
   if(v===version)return resolve('release',name)
   const folder=process.env.MUSE_UPGRADE_DIR
   if(folder)return resolve(folder,name)
+  const cached=resolve('desktop/build/upgrade-from',name)
+  if(existsSync(cached))return cached
   const direct=resolve('release',name)
   if(existsSync(direct))return direct
   const archive=resolve('archive','release-snapshots')
@@ -22,9 +26,13 @@ const installer=(v,edition='Setup')=>{
   if(matches.length>1)throw Error('找到多个旧包，请用 MUSE_UPGRADE_DIR 明确指定')
   return matches.length ? join(archive,matches[0]) : direct
 }
-const previous=process.env.MUSE_UPGRADE_FROM || '1.0.1'
+const previous=process.env.MUSE_UPGRADE_FROM || baseline
 const old=installer(previous,previous.startsWith('0.')?'Setup':'Standard'),next=installer(version,'Standard')
-assert.ok(old!==next && existsSync(old) && existsSync(next),'须同时具备原预览安装包和本次安装包')
+if(!existsSync(old))throw Error('缺少旧安装包 '+basename(old)+'。请按 docs/build-preview.md 准备，或设置 MUSE_UPGRADE_DIR')
+if(previous===baseline && !process.env.MUSE_UPGRADE_DIR)
+  assert.equal(createHash('sha256').update(readFileSync(old)).digest('hex'),originalDigest,'旧包与首次发布的 1.0.1 标准版不符')
+assert.ok(old!==next && existsSync(next),'请先构建待验收的标准版安装包')
+console.log('升级输入',basename(old),'->',basename(next))
 using tmp=mkdtempDisposableSync(join(tmpdir(),'muse-upgrade-'))
 const base=tmp.path, app=join(base,'测试 程序'), local=join(base,'Local'), user=join(local,'Muse Video')
 const system=process.env.SystemRoot, os=join(system,'System32')

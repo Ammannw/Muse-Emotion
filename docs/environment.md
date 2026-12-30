@@ -16,11 +16,11 @@ FFmpeg 和 FFprobe 需要在同一目录、版本匹配，并具备 libx264 和 
 
 | 入口 | 覆盖范围 |
 | --- | --- |
-| `npm run test:install` | 独立安装目录、空账号和工作区、仅含 System32 的 PATH、WebView2 实窗、标准版与完整版自动使用随包工具、轻量版指定本机工具、导入、剪辑、归档、卸载 |
+| `npm run test:install -- Lite` | 省略档位只测标准版，三档需分别指定 Lite、Standard、Full。独立安装目录、空账号和工作区、仅含 System32 的 PATH、WebView2 实窗、标准版与完整版自动使用随包工具、轻量版指定本机工具、导入、剪辑、归档、卸载 |
 | `npm run test:repair` | 移走 Node、损坏 Python、网页及后端，检查启动拦截。直接运行同版缓存的隔离修复，逐文件比对并重新启动窗口，核对用户数据样本 |
 | `npm run test:media-install` | 没有 FFmpeg 时打开页面，阻断测试进程的下载连接，实际点击下载、取消、编辑草稿，检查 PATH 自动发现 |
 | `node tools/test-media-install.mjs --online` | 先走断网分支，再使用真实下载地址。验证下载后自动继续导入、逐帧和 GIF 导出及离线缓存 |
-| `npm run test:upgrade` | 从 0.9.4 升级、三档六向覆盖，另可从 0.9.3 升级，程序占用、目标冲突和回滚，验证数据留存 |
+| `npm run test:upgrade` | 默认从首次发布的 [1.0.1 标准版](build-preview.md#安装验收)升级、三档六向覆盖，另可指定旧版，程序占用、目标冲突和回滚，验证数据留存 |
 | `desktop/installer/test-prerequisites.ps1` | 对安装器实际编译的方法模拟 .NET 版本、WebView2 已安装、拒绝下载、离线失败、成功安装 |
 
 已在 Windows 宿主机的隔离目录完成上述验证。界面自动化使用本机 Edge，修复按钮的消息出口使用模拟桥，安装缓存的修复过程独立实测。宿主机保留原有 .NET 和 WebView2。断网通过为测试子进程指定不可达的 HTTP/HTTPS 代理模拟。未在物理断网的裸机上安装系统运行时，未操作正式账号或向 Muse 提交视频。

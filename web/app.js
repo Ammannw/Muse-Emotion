@@ -151,10 +151,9 @@ function activeTask(name) {
 
 const environment=setupEnvironment(api)
 const accountsUI=setupAccounts({api,refresh,node,action,icon,signal,phases,control,failures,notice})
-const composer=mountComposer($('#composer'),{api,submitted: async (name,warning)=>{
+const composer=mountComposer($('#composer'),{api,submitted: async name=>{
   await refresh()
   await openVersion(name,{follow:name})
-  if(warning)notice(warning)
 }})
 const proxyPanel=setupProxySettings({container:$('#proxy-settings'),api,refresh,node,action})
 composer.mountPrompts($('#prompt-settings'))

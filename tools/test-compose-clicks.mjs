@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { serve } from '../server/http.mjs'
+import { mediaTools } from '../server/environment.mjs'
 import { accountKey } from '../server/video.mjs'
 
 const target = resolve(process.env.MUSE_REVIEW_DIR||'runs/ui-review/click-compose')
@@ -554,6 +555,42 @@ try {
   assert.equal(sends.length,1)
   assert.equal(requests,4)
   assert.deepEqual(errors,[])
+  await $('#home').click()
+  await prompt.fill('生成约 2.93 秒，按原动作换人')
+  const locate=mediaTools.locate
+  mediaTools.locate=async()=>null
+  try{
+    await transfer('drop','参考.mp4','video/mp4')
+    const before=uploads.length
+    await $('#create-alias').selectOption('甲组')
+    await generate.click()
+    await confirm.click()
+    await decision.waitFor()
+    assert.match(await decision.innerText(),/2\.93.*缺少媒体工具.*还没有发送/)
+    await shot('reference-warning')
+    assert.equal(uploads.length,before)
+    assert.equal(sends.length,1)
+    await answer('取消')
+    assert.match(await prompt.inputValue(),/2\.93/)
+    await button('查看 参考.mp4 · 动作参考').waitFor()
+    await generate.click()
+    await confirm.click()
+    await answer('核对后继续')
+    await button('暂停查询').waitFor()
+    assert.equal(sends.length,2)
+    assert.equal(uploads.length,before+1)
+    await $('#home').click()
+    await $('#create-alias').selectOption('乙组')
+    await prompt.fill('只讨论新草稿')
+    assert.ok(await generate.isDisabled())
+    assert.ok(await send.isEnabled())
+    const reply=page.waitForResponse(r=>r.url().endsWith('/api/discussion')&&r.request().postDataJSON().action==='send')
+    await send.click()
+    assert.equal((await reply).status(),200)
+    assert.equal(discussions.at(-1).id,'1')
+    assert.equal(sends.length,2)
+    assert.deepEqual(errors,[])
+  }finally{mediaTools.locate=locate}
   console.log('创作、作品与账号点击验证通过',target)
 } catch(e) {
   await shot('failure')

@@ -108,7 +108,7 @@ async function motion(file,folder) {
 export async function validateReferenceVideos(files,tools=mediaTools,script='') {
   const motion=files.filter(f=>f.mime?.startsWith('video/') && (!f.role || /动作|运动|节拍|motion/i.test(f.role)))
   if(!motion.length)return
-  const output=/(?:生成|输出|制作)(?:一条|一个|时长为|时长)?\s*约?\s*(\d+(?:\.\d+)?)\s*秒/.exec(script)
+  const output=/(?:(?:生成|输出|制作)(?:一条|一个|时长为|时长)?|(?:^|\n)\s*时长)\s*[：:]?\s*约?\s*(\d+(?:\.\d+)?)\s*秒/.exec(script)
   const outputNote=output && Number(output[1])<4 ? '稿件要求输出 '+output[1]+' 秒，请核对编辑工具是否支持短于 4 秒的输出。' : ''
   const pair=await tools.locate()
   if(!pair)return outputNote+'缺少媒体工具，未预检动作参考时长。请确认按 24 fps 折算至少 96 帧。'

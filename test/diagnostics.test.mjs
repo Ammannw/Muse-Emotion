@@ -17,13 +17,19 @@ test('未知错误按操作提示，保留可操作的业务提示，校验与�
   const rejected = fail(new VideoError('请先确认创作方案'))
   assert.equal(rejected.status,409)
   assert.equal(rejected.error,'请先确认创作方案')
-  for (const code of ['AUTH_EXPIRED','AUTH_REQUIRED','TIMEOUT','NETWORK_ERROR','STUDIO_MISSING']) {
+  for (const code of ['AUTH_EXPIRED','AUTH_REQUIRED','STUDIO_MISSING']) {
     const reply = fail(Object.assign(Error('private'),{code}))
     assert.equal(reply.status,503)
     if(code==='STUDIO_MISSING')assert.equal(reply.code,code)
   }
   fail(new DOMException('private','AbortError'))
   assert.deepEqual(readdirSync(dir.path),[])
+  for(const code of ['TIMEOUT','NETWORK_ERROR']){
+    const reply=fail(Object.assign(Error('private'),{code}))
+    assert.equal(reply.status,503)
+    assert.match(reply.error,/连接中断/)
+  }
+  assert.deepEqual(recentFailures(dir.path).map(r=>r.code),['NETWORK_ERROR','TIMEOUT'])
   for (const [path,description] of [
     ['/api/projects?name=private',/作品/], ['/api/export',/导出/], ['/api/accounts',/账号/],
     ['/api/jobs',/回执/], ['/api/discussion',/讨论/], ['/api/import',/导入/], ['/api/video/private',/原片/]
@@ -33,7 +39,7 @@ test('未知错误按操作提示，保留可操作的业务提示，校验与�
     assert.match(reply.error,description)
     assert.doesNotMatch(JSON.stringify(reply),/private/)
   }
-  assert.equal(recentFailures(dir.path).length,7)
+  assert.equal(recentFailures(dir.path).length,9)
 })
 
 test('脱敏从写入开始，回读时重新校验，单行损坏不丢弃有效记录', () => {
@@ -74,7 +80,7 @@ test('诊断轮换可跨文件查看最近失败，写入受阻时保留原提�
   assert.doesNotMatch(reply.error,/private|muse-failures/)
 })
 
-test('后台心跳仅记录意外错误，正常重连沿用原记录', async () => {
+test('空闲心跳中断也记入历史，恢复后再次故障独立计数', async () => {
   using dir = mkdtempDisposableSync(join(tmpdir(),'muse-heartbeat-'))
   let failure = Object.assign(Error('private'),{code:'TIMEOUT'})
   const desk = new Desk({
@@ -86,12 +92,12 @@ test('后台心跳仅记录意外错误，正常重连沿用原记录', async ()
     await desk.connect('private-alias')
     await desk.tick('ping')
     assert.equal(desk.state().phase,'retrying')
-    assert.deepEqual(recentFailures(dir.path),[])
+    assert.deepEqual(recentFailures(dir.path).map(r=>[r.operation,r.code]),[['gateway.ping','TIMEOUT']])
     await desk.tick('retry')
     failure = Error('private')
     await desk.tick('ping')
     assert.equal(desk.state().phase,'error')
-    assert.deepEqual(recentFailures(dir.path).map(item=>item.scene),['后台连接'])
+    assert.deepEqual(recentFailures(dir.path).map(item=>item.scene),['后台连接','后台连接'])
     assert.doesNotMatch(readFileSync(join(dir.path,'diagnostics.jsonl'),'utf8'),/private/)
   } finally {await desk.close()}
 })

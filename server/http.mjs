@@ -218,10 +218,16 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
                 plan.accountKey=form.get('accountKey')||undefined
                 if(Boolean(plan.alias)!==Boolean(plan.accountKey))throw new VideoError('请重新选择制作账号')
               }
-              const sent=await desk.send(name,plan)
-              return plan.warning ? {...sent,warning:plan.warning} : sent
+              // 仅在本地核对文件。未确认的提示绝不进入选账号、上传或写回执的路径。
+              if(plan.warning && form.get('referenceChecked')!==plan.warning){
+                await rollback()
+                return {referenceWarning:plan.warning}
+              }
+              return await desk.send(name,plan)
             }catch(error){await rollback();throw error}
           })
+          if(result.referenceWarning)
+            return json(res,409,{code:'REFERENCE_CHECK',error:result.referenceWarning})
           return json(res,202,result)
         }finally{submitting--}
       }
