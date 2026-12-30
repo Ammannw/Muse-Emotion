@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempDisposableSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempDisposableSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Desk } from '../server/desk.mjs'
@@ -256,6 +256,20 @@ test('下载停滞和网络中断分别记录，重连仍跟踪同一原会话',
   assert.equal(desk.state().phase,'retrying')
 })
 
+test('会话回查超时保留底层错误码并给出阶段提示', async t => {
+  const {desk,driver,root,plan}=setup(t)
+  await desk.send('history-timeout',plan)
+  driver.fleet.protocolChatHistory=async()=>{throw Object.assign(Error('private'),{code:'TIMEOUT'})}
+  await desk.tick('poll')
+  const row=jobs(root).find(item=>item.name==='history-timeout')
+  assert.match(row.message,/会话回查超时/)
+  const issues=readFileSync(join(root,'history-timeout','issues.jsonl'),'utf8')
+  assert.equal(issues.trim().split('\n').length,1)
+  assert.match(issues,/'stage':'check'|"stage":"check"/)
+  assert.match(issues,/"code":"TIMEOUT"/)
+  assert.match(issues,/"operation":"chat.history"/)
+})
+
 test('传输进程报错后从断点自动取完，原单只提交一次',async t=>{
   const {desk,driver,root,events,plan,log}=setup(t)
   await desk.send('auto-resume',plan)
@@ -291,4 +305,48 @@ test('自动模式遇到结果未知保留原号，明确报视频额度耗尽�
   assert.equal((await desk.tick('poll')).status, 'exhausted')
   assert.deepEqual(log, ['warm a', 'send a', 'send a', 'drop a', 'warm b'])
   assert.equal(desk.state().active, null)
+})
+
+test('参数拒绝结束跟踪，保留原回执且不自动重投，迟到附件仍可续查',async t=>{
+  const {desk,events,log,plan,root}=setup(t)
+  await desk.send('rejected',{...plan,replyFormat:'status-line'})
+  const text='制作失败，未产出 MP4。按制作单立即停止。\n1. **失败原因**：参数校验阶段被拒，未进入实际生成。工具按 24fps 折算为 89 帧，低于 96 帧下限。'
+  events.push({role:'assistant',seq:2,files:[],text,isFinalReply:false})
+  await desk.tick('poll')
+  assert.equal(desk.state().active,'rejected')
+  events[1].isFinalReply=true
+  await desk.tick('poll')
+  assert.equal(desk.state().active,null)
+  const row=jobs(root)[0]
+  assert.equal(row.status,'failed')
+  assert.match(row.message,/校验.*24.*96/)
+  assert.equal(row.retryReason,false)
+  events.push({role:'assistant',seq:3,files:[{kind:'video',mime:'video/mp4',name:'out.mp4',path:'out.mp4'}]})
+  assert.equal((await desk.resume('rejected')).status,'downloaded')
+  assert.equal(log.filter(x=>x.startsWith('send')).length,1)
+})
+
+test('发包前网络异常只计一次',async t=>{
+  const {desk,driver,root,plan}=setup(t)
+  const timeout=async()=>{throw Object.assign(Error('private'),{code:'TIMEOUT'})}
+  driver.warm=timeout
+  await assert.rejects(desk.send('before',plan))
+  const lines=['','before'].map(d=>join(root,d,'issues.jsonl')).filter(existsSync)
+    .flatMap(f=>readFileSync(f,'utf8').trim().split('\n').map(JSON.parse))
+  assert.equal(lines.length,1)
+  assert.equal(lines[0].operation,'gateway.connect')
+})
+
+test('心跳超时按实际操作登记，重连计数与详细提示可在诊断界面读取',async t=>{
+  const {desk,driver,root,plan}=setup(t)
+  const {recentFailures}=await import('../server/diagnostics.mjs')
+  await desk.send('pulse',plan)
+  driver.ping=async()=>{throw Object.assign(Error('secret'),{code:'TIMEOUT'})}
+  await desk.tick('ping')
+  const [row]=recentFailures(root)
+  assert.equal(row.operation,'gateway.ping')
+  assert.equal(row.code,'TIMEOUT')
+  assert.equal(row.retryAttempt,0)
+  assert.doesNotMatch(JSON.stringify(row),/secret/)
+  assert.equal(desk.state().phase,'retrying')
 })

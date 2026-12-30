@@ -70,8 +70,7 @@ npm run package
 
 ```powershell
 foreach ($edition in 'Standard','Lite','Full') {
-    $env:MUSE_EDITION=$edition
-    npm run test:install
+    npm run test:install -- $edition
     if ($LASTEXITCODE) { throw $edition }
 }
 pwsh -NoProfile -File desktop/installer/test-prerequisites.ps1
@@ -82,4 +81,4 @@ npm run test:upgrade
 
 安装测试默认取标准版，用临时目录和空白资料验证本地使用。系统组件检测用编译后的方法模拟，安装器内的实际微软文件另行核对。媒体测试通过不可达代理模拟断网。附加 `node tools/test-media-install.mjs --online` 可接着实测下载及缓存。
 
-[升级测试](../tools/test-upgrade.mjs)需要在同一目录保留 `Muse-Emotion-0.9.4-Setup-x64.exe`，先检查原地升级、文件冲突及回滚，再验证三版的六个切换方向。设置 `$env:MUSE_UPGRADE_FROM='0.9.3'` 另测更早的旧版。旧版为内部预览包，公开仓库不提供。
+[升级测试](../tools/test-upgrade.mjs)默认使用 `Muse-Emotion-1.0.1-Standard-x64.exe`，可将原始版本放在 release 或用 `MUSE_UPGRADE_DIR` 指向旧包目录，先检查原地升级、文件冲突及回滚，再验证三版的六个切换方向。设置 `$env:MUSE_UPGRADE_FROM='0.9.3'` 另测更早的旧版。0.9.x 是内部预览包，公开仓库不提供。每档安装测试完成后，在各自的验收目录生成 verified.json，记录安装包摘要、版本、档位和完成时间。

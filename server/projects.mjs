@@ -9,6 +9,7 @@ import { legacyGroups } from './legacy.mjs'
 const now = () => new Date().toISOString()
 const read = path => JSON.parse(readFileSync(path, 'utf8'))
 const optional = path => existsSync(path) ? readFileSync(path, 'utf8') : ''
+const activeHas = (active,name) => active instanceof Set ? active.has(name) : Array.isArray(active) ? active.includes(name) : active===name
 export const safeTitle = s => String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]/g,'-').trim().replace(/[. ]+$/, '') || '未命名'
 export const versionLabel = index => 'V' + String(index + 1).padStart(2, '0')
 export const workspace = root => basename(root) === 'runs' ? dirname(root) : root
@@ -50,7 +51,7 @@ export function projectWrite(versionDir) {
 function recycle(root,project,{confirmed,archivedAt},active) {
   if (!project.archivedAt || project.archivedAt!==archivedAt) throw new VideoError('作品归档状态已变化，请刷新后再删除')
   if (confirmed!==true) throw new VideoError('请先确认删除作品')
-  if (project.versions.some(v=>v.name===active || v.tracking || pending.has(v.status)))
+  if (project.versions.some(v=>activeHas(active,v.name) || v.tracking || pending.has(v.status)))
     throw new VideoError('有版本仍在跟踪或状态待核实，请先暂停查询或核对任务')
   const source=projectDir(root,project.id)
   if ([...writes].some(w=>w.folder===resolve(source))) throw new VideoError('正在导出或逐帧审片，请完成后再删除')
@@ -226,7 +227,7 @@ function scanCatalog(root, active, warnings=[], observe) {
       id,title:job.title, versions:[{ name:job.name,mode:'legacy' }]
     })
   }
-  groups.sort((a,b) => Number(b.versions.some(v=>v.name===active)) - Number(a.versions.some(v=>v.name===active))
+  groups.sort((a,b) => Number(b.versions.some(v=>activeHas(active,v.name))) - Number(a.versions.some(v=>activeHas(active,v.name)))
     || String(b.versions.at(-1).started || '').localeCompare(String(a.versions.at(-1).started || '')))
   return {groups,names}
 }

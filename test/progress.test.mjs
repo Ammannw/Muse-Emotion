@@ -6,7 +6,7 @@ import {mkdtempDisposableSync, writeFileSync, mkdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {version} from '../server/connection/service.mjs'
+import {version,buildId} from '../server/connection/service.mjs'
 
 // 运行工作台和随命令启动的子进程。只替换 HTTP 与等待时钟，不启动服务或读取账号库。
 async function exercise(command, states, {freeOnly, legacy=false}={}) {
@@ -36,15 +36,15 @@ async function exercise(command, states, {freeOnly, legacy=false}={}) {
     let posted=false
     globalThis.fetch=async (url,{body,headers})=>{
       const path=new URL(url).pathname
-      if(path==='/api/identity')return Response.json({app:'muse-video',version:'${version}',
+      if(path==='/api/identity')return Response.json({app:'muse-video',version:'${version}',buildId:'${buildId}',
         workspace:headers['X-Muse-Workspace'],store:workspaceId(process.env.MUSE_VIDEO_ACCOUNTS)})
       if(path==='/api/state'){
         if(!posted)return Response.json({accounts:['不可外显'],jobs:[]})
         if(!states.length)throw Error('查询超过终态')
-        const [status,active,stage,phase,child]=states.shift()
+        const [status,active,stage,phase,child,tasks]=states.shift()
         const jobs=[{name:'other',status:'failed'},{name:'sample',status,title:'不可外显'}]
         if(child)jobs.push({name:'child',replaces:'sample',status:child})
-        return Response.json({active:active===true?'sample':active||null,jobs,phase,stage,alias:'不可外显'})
+        return Response.json({tasks,activeTasks:tasks?.map(t=>t.name),active:active===true?'sample':active||null,jobs,phase,stage,alias:'不可外显'})
       }
       if(posted||path!=='${command==='resume'?'/api/control':'/api/jobs/deliver'}')throw Error('错误提交路径')
       if(path==='/api/control'&&JSON.parse(body).action!=='resume')throw Error('续查发包')
@@ -116,4 +116,13 @@ test('新版回执先落盘而后台仍在交接，提交命令等待真实取�
   const end=JSON.parse(result.stdout)
   assert.equal(end.status,'downloaded')
   assert.equal(end.name,'child')
+})
+
+test('第二条并行任务只读取自己的重连阶段，一直等到自己的附件',async()=>{
+  const result=await exercise('resume',[
+    ['received','other','generate','ready',null,[{name:'other'},{name:'sample',phase:'retrying',stage:'download',issue:'视频传输中断'}]],
+    ['downloaded','other','generate','ready',null,[{name:'other'}]]
+  ])
+  assert.match(result.stderr,/视频传输中断.*原片已下载/s)
+  assert.equal(JSON.parse(result.stdout).status,'downloaded')
 })

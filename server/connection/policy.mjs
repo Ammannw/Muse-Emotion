@@ -11,11 +11,12 @@ export function independentEdit({action,alias},activeAlias) {
 }
 
 function policy(input) {
-  const { strategy, idleMinutes, autoWarm }=input
+  const { strategy, idleMinutes, autoWarm, maxParallel }=input
   if(!['highest','sequence'].includes(strategy) || typeof autoWarm!=='boolean' ||
-     !Number.isSafeInteger(idleMinutes) || idleMinutes<0 || !Number.isSafeInteger(idleMinutes*60000))
-    throw new VideoError('请检查调度顺序与空闲回收时间')
-  return { strategy, idleMinutes, autoWarm }
+     !Number.isSafeInteger(idleMinutes) || idleMinutes<0 || !Number.isSafeInteger(idleMinutes*60000) ||
+     !Number.isSafeInteger(maxParallel) || maxParallel<1)
+    throw new VideoError('请检查调度顺序、最大并行制作数与空闲回收时间')
+  return { strategy, idleMinutes, autoWarm, maxParallel }
 }
 
 export class Dispatch {
@@ -26,8 +27,8 @@ export class Dispatch {
     this.logins=logins
     this.book=book ?? new QuotaBook(directory)
     try {
-      this.settings=existsSync(this.file) ? policy(JSON.parse(readFileSync(this.file,'utf8'))) :
-        { strategy:'highest', idleMinutes:15, autoWarm:false }
+      this.settings=existsSync(this.file) ? policy({maxParallel:1,...JSON.parse(readFileSync(this.file,'utf8'))}) :
+        { strategy:'highest', idleMinutes:15, autoWarm:false, maxParallel:1 }
     } catch(cause) { throw new VideoError('调度设置无法读取，请核对 settings/dispatch.json',{cause}) }
   }
 

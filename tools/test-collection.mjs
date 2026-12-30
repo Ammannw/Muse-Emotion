@@ -60,12 +60,15 @@ try {
   const scrolls=()=>page.evaluate(()=>document.documentElement.scrollHeight>innerHeight)
   const go=async()=>{
     await page.goto(isolated.url)
+    const loaded=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/projects' && r.ok())
     await $('#tasks').click()
     await $('#jobbar:visible').waitFor()
+    await (await loaded).finished()
     await page.waitForFunction(()=>document.querySelector('.work') || document.querySelector('#empty').textContent.includes('暂无成品'))
   }
   try {
     await go()
+    await first.locator('.cover img').waitFor()
     assert.equal(await $('[data-filter=finished]').getAttribute('aria-pressed'),'true')
     assert.deepEqual(await $('#filters button').allTextContents(),['成品','草稿','已生成'])
     assert.equal(await $('.work').count(),1)

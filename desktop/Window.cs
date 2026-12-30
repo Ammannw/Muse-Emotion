@@ -126,6 +126,7 @@ internal sealed class ServerLease : IDisposable {
         public string version { get; set; }
     }
     Process child;
+    bool readyToUse;
     public async Task Start() {
         // 各入口通过相同的服务协议登记使用期，由后台决定复用或新建。
         {
@@ -146,6 +147,9 @@ internal sealed class ServerLease : IDisposable {
             Task<string> ready = child.StandardOutput.ReadLineAsync();
             if (await Task.WhenAny(ready, Task.Delay(15000)) != ready || String.IsNullOrEmpty(await ready))
                 throw new InvalidOperationException("后端未能启动。请确认 Node.js 24 和端口配置。");
+            const string prefix = "MUSE_START_ERROR ";
+            if ((await ready).StartsWith(prefix, StringComparison.Ordinal))
+                throw new InvalidOperationException((await ready).Substring(prefix.Length));
             Uri endpoint;
             string[] fields = (await ready).Split(new[] {' '}, StringSplitOptions.RemoveEmptyEntries);
             if (fields.Length < 3 || !Uri.TryCreate(fields[2], UriKind.Absolute, out endpoint)
@@ -153,6 +157,7 @@ internal sealed class ServerLease : IDisposable {
                 throw new InvalidOperationException("本机工作台返回了无效地址。");
             Launcher.Origin = endpoint;
             if (!await IsSameWorkspace()) throw new InvalidOperationException("无法核实本机工作区，请检查启动目录。");
+            readyToUse = true;
             if (!Launcher.Smoke && Environment.GetEnvironmentVariable("MUSE_VIDEO_PORT") == null)
                 File.WriteAllText(Path.Combine(Launcher.Runtime,"preferred-port.txt"),endpoint.Port.ToString());
         }
@@ -181,7 +186,10 @@ internal sealed class ServerLease : IDisposable {
             child.StandardInput.Close();
             if (!child.WaitForExit(8000))
                 Launcher.Fail("后台仍在处理当前操作。工作台会在该操作返回后退出。");
-            else if (child.ExitCode != 0) Launcher.Fail("后端异常退出，请检查 Node.js 环境和当前端口。");
+            else if (readyToUse && child.ExitCode == 2)
+                Launcher.Fail("工作台与后台服务的连接已断开。请重新打开工作台，从作品页续查原任务，勿重复提交。");
+            else if (readyToUse && child.ExitCode != 0)
+                Launcher.Fail("后台异常退出。请检查历史诊断，并从原任务续查。");
         }
     }
 }
@@ -263,7 +271,7 @@ internal sealed class Workbench : Form {
             Close();
         } catch (Exception e) {
             if (IsDisposed) return;
-            Launcher.Fail("无法打开工作台。请检查后端端口、Node.js 和 WebView2 运行时。\n" + e.GetBaseException().Message);
+            Launcher.Fail("无法打开工作台。\n" + e.GetBaseException().Message);
             Close();
         }
     }

@@ -5,6 +5,13 @@ const results=new Map([
 ])
 const statusLine=/^制作状态[：:] *([^\r\n]+)$/m
 
+// 没有状态行的外部稿也可能收到最终校验结果。只认明确的本轮拒绝，不把风险提示当失败。
+function rejected(text){
+  const body=text.replace(/[*_]/g,'').trim()
+  return /^(?:本次)?制作失败[，,。].{0,40}(?:未产出|未生成|没有|无)\s*(?:MP4|视频|成片)/i.test(body) &&
+    /(?:参数校验(?:阶段)?(?:被拒|失败|未通过)|reference video \d+ is [\d.]+ s long, \d+ frames at 24 fps)/i.test(body)
+}
+
 // 自动再制作的证据比状态展示严格。新一轮、迟到视频、进度或含糊结论都先交给人核对。
 export function retryReasonFor({request,replies,file},events) {
   if (file || events.some(e=>e.role==='user' && e.seq>request.seq)) return
@@ -13,6 +20,7 @@ export function retryReasonFor({request,replies,file},events) {
   if (!final || final.isCommentary || final.isFinalReply===false ||
       (final.eventName && final.eventName!=='message.assistant')) return
   const body=final.text.trim()
+  if(rejected(body))return
   const lines=Array.from(body.matchAll(new RegExp(statusLine,'gm')))
   if (lines.length!==1) return
   // 围栏中的示例仍供查阅，不能据此重投。
@@ -29,6 +37,11 @@ export function replyStatus(replies,stage,format='legacy') {
     const reply=replies[i]
     if(reply.isCommentary||reply.isFinalReply===false||!reply.text?.trim())continue
     const text=reply.text.trim()
+    if(rejected(text)){
+      const motion=/96\s*(?:帧|frames)|reference video \d+ is/i.test(text)
+      stage('generate',motion?'Muse 参数校验未通过，请核对动作参考按 24 fps 折算是否达到 96 帧及输出时长，勿原样重投':'Muse 参数校验未通过，请查看制作会话并修正输入，勿原样重投')
+      return 'failed'
+    }
     const label=statusLine.exec(text)?.[1].trim()
     const status=results.get(label)
     if(status) {

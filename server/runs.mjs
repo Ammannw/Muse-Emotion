@@ -45,9 +45,16 @@ function watcherAlive(pid, active) {
   }
 }
 
-// 记录故障阶段及可公开的说明，不记录上游原文、会话标识和账号资料。
-export function incident(dir, stage, reason) {
+// 记录故障阶段及可公开的说明。错误码和重试次数用于排障，禁止写入上游原文、
+// 会话标识、账号资料或本机路径。
+export function incident(dir, stage, reason, details={}) {
   const item = { at: new Date().toISOString(), stage, reason }
+  for (const key of ['code','operation']) {
+    const value = details[key]
+    if (typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(value)) item[key] = value
+  }
+  if (Number.isSafeInteger(details.retryAttempt) && details.retryAttempt >= 0)
+    item.retryAttempt = details.retryAttempt
   try {
     mkdirSync(dir, { recursive: true })
     appendFileSync(join(dir, 'issues.jsonl'), JSON.stringify(item) + '\n')
@@ -60,6 +67,8 @@ export function incident(dir, stage, reason) {
 export function jobs(root, active, observe) {
   observe?.file(root)
   if (!existsSync(root)) return []
+  const activeSet = active instanceof Set ? active : Array.isArray(active) ? new Set(active) :
+    active == null ? undefined : new Set([active])
   const rows = []
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
@@ -79,9 +88,10 @@ export function jobs(root, active, observe) {
       observe?.file(media)
       const hasVideo = existsSync(media) && lstatSync(media).isFile() && lstatSync(media).size > 0
       let status = report.status || 'unchecked'
-      const tracking = active===name ? true : pending.has(status) ? watcherAlive(report.watcher,active) : false
-      if (active!==name && pending.has(status))
-        observe?.check(()=>watcherAlive(report.watcher,active)===tracking)
+      const isActive = activeSet?.has(name) ?? false
+      const tracking = isActive ? true : pending.has(status) ? watcherAlive(report.watcher,activeSet) : false
+      if (!isActive && pending.has(status))
+        observe?.check(()=>watcherAlive(report.watcher,activeSet)===tracking)
       if (!report.status && hasVideo) status = 'downloaded'
       else if (!hasVideo && status === 'downloaded') status = 'missing'
       else if (tracking===false && pending.has(status)) status = 'paused'
@@ -96,7 +106,7 @@ export function jobs(root, active, observe) {
       rows.push({ name, title: name, status: 'invalid', message: '本地记录无法读取' })
     }
   }
-  return rows.sort((a, b) => Number(b.name === active) - Number(a.name === active) ||
+  return rows.sort((a, b) => Number(activeSet?.has(b.name) ?? false) - Number(activeSet?.has(a.name) ?? false) ||
     String(b.started || '').localeCompare(String(a.started || '')))
 }
 

@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { VideoError } from './video.mjs'
 import { authExpired, network } from './connection/bridges.mjs'
 
-// 只登记静态操作类别。路径参数、请求内容、错误原文和上游错误码均不写入文件。
+// 只登记静态操作类别。路径参数、请求内容和错误原文不写入文件。底层错误码保留，
+// 便于区分超时、网关断开、登录失效和桥接进程退出。
 const scenes = {
   general: ['工作台','操作失败，请查看历史诊断'],
   startup: ['后台启动','工作台启动失败，请检查运行组件和工作区'],
@@ -48,6 +49,7 @@ const reasons = {
   busy: ['文件被占用','请关闭占用文件的程序后重试'],
   format: ['数据格式异常','请检查数据格式'],
   url: ['地址无效','请检查请求地址'],
+  connection: ['连接异常','连接中断'],
   unknown: ['意外错误']
 }
 function reason(error) {
@@ -60,6 +62,28 @@ function reason(error) {
   if (error instanceof SyntaxError) return 'format'
   if (error instanceof URIError) return 'url'
   return 'unknown'
+}
+
+function safeField(value, max=80) {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return /^[A-Za-z0-9_.:-]{1,80}$/.test(text) ? text.slice(0,max) : undefined
+}
+
+function failureMetadata(error, context={}) {
+  const cause = error instanceof VideoError ? error.cause : error
+  const metadata = {}
+  const code = safeField(cause?.code ?? error?.code)
+  const name = safeField(cause?.name ?? error?.name)
+  const operation = safeField(context.operation)
+  const stage = safeField(context.stage)
+  if (code) metadata.code = code
+  if (name) metadata.errorName = name
+  if (operation) metadata.operation = operation
+  if (stage) metadata.stage = stage
+  if (Number.isSafeInteger(context.retryAttempt) && context.retryAttempt >= 0)
+    metadata.retryAttempt = context.retryAttempt
+  return metadata
 }
 
 function expected(error) {
@@ -95,19 +119,19 @@ function messageFor(scene,kind) {
   return detail ? label+'失败，'+detail : fallback
 }
 
-export function reportFailure(root,scene,error) {
+export function reportFailure(root,scene,error,context={}) {
   if (typeof scene!=='string' || !Object.hasOwn(scenes,scene)) scene = 'general'
   const business = error instanceof VideoError
   const cause = business ? error.cause : error
   if (business && !cause) return error.message
   const known = expected(cause)
-  if (known) return business ? error.message : known
-  const kind = reason(cause)
-  const message = business ? error.message : messageFor(scene,kind)
+  if (known && !(scene==='tracking' && context.operation)) return business ? error.message : known
+  const kind = known ? 'connection' : reason(cause)
+  const message = business ? error.message : known ?? messageFor(scene,kind)
   try {
     mkdirSync(root,{recursive:true})
     const file = join(root,current)
-    const line = JSON.stringify({at:new Date().toISOString(),scene,kind})+'\n'
+    const line = JSON.stringify({at:new Date().toISOString(),scene,kind,...failureMetadata(error,context)})+'\n'
     if (logSize(file)+Buffer.byteLength(line)>maxBytes) renameSync(file,join(root,previous))
     appendFileSync(file,line,{mode:0o600})
     return message
@@ -139,14 +163,23 @@ export function recentFailures(root) {
       for (const line of readFileSync(file,'utf8').split('\n').reverse()) {
         if (!line.trim()) continue
         try {
-          const {at,scene,kind} = JSON.parse(line)
+          const {at,scene,kind,code,errorName,operation,stage,retryAttempt} = JSON.parse(line)
           if (typeof at!=='string' || new Date(at).toISOString()!==at ||
             typeof scene!=='string' || !Object.hasOwn(scenes,scene) ||
             typeof kind!=='string' || !Object.hasOwn(reasons,kind)) {
             damaged = true
             continue
           }
-          rows.push({at,scene:scenes[scene][0],kind:reasons[kind][0],message:messageFor(scene,kind)})
+          const row = {at,scene:scenes[scene][0],kind:reasons[kind][0],message:messageFor(scene,kind)}
+          if (safeField(code)) {
+            row.code=code
+            if(kind==='connection')row.message=expected({code}) ?? row.message
+          }
+          if (safeField(errorName)) row.errorName = errorName
+          if (safeField(operation)) row.operation = operation
+          if (safeField(stage)) row.stage = stage
+          if (Number.isSafeInteger(retryAttempt) && retryAttempt >= 0) row.retryAttempt = retryAttempt
+          rows.push(row)
         } catch { damaged = true }
       }
     } catch { damaged = true }

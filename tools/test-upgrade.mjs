@@ -6,11 +6,23 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {chmodSync,existsSync,mkdirSync,mkdtempDisposableSync,readFileSync,readdirSync,renameSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {dirname,join,resolve} from 'node:path'
+import {basename,dirname,join,resolve} from 'node:path'
 
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version
-const installer=(v,edition='Setup')=>resolve('release','Muse-Emotion-'+v+'-'+edition+'-x64.exe')
-const previous=process.env.MUSE_UPGRADE_FROM || '0.9.4'
+const installer=(v,edition='Setup')=>{
+  const name='Muse-Emotion-'+v+'-'+edition+'-x64.exe'
+  if(v===version)return resolve('release',name)
+  const folder=process.env.MUSE_UPGRADE_DIR
+  if(folder)return resolve(folder,name)
+  const direct=resolve('release',name)
+  if(existsSync(direct))return direct
+  const archive=resolve('archive','release-snapshots')
+  if(!existsSync(archive))return direct
+  const matches=readdirSync(archive,{recursive:true}).filter(path=>basename(path)===name)
+  if(matches.length>1)throw Error('找到多个旧包，请用 MUSE_UPGRADE_DIR 明确指定')
+  return matches.length ? join(archive,matches[0]) : direct
+}
+const previous=process.env.MUSE_UPGRADE_FROM || '1.0.1'
 const old=installer(previous,previous.startsWith('0.')?'Setup':'Standard'),next=installer(version,'Standard')
 assert.ok(old!==next && existsSync(old) && existsSync(next),'须同时具备原预览安装包和本次安装包')
 using tmp=mkdtempDisposableSync(join(tmpdir(),'muse-upgrade-'))
@@ -86,7 +98,8 @@ const original=readFileSync(uninstaller)
 writeFileSync(uninstaller,Buffer.concat([original,Buffer.from('\r\n# changed')]))
 run(next,app,/卸载记录/)
 writeFileSync(uninstaller,original)
-const collision=join(app,'server','workspace-folder.mjs')
+const collision=['connection/build-id.mjs','production-pool.mjs'].map(name=>join(app,'server',name)).find(file=>!existsSync(file))
+if(!collision)throw Error('碰撞验证需要旧包中不存在的新文件，请检查旧包版本')
 mkdirSync(dirname(collision),{recursive:true})
 writeFileSync(collision,'用户已有文件',{flag:'wx'})
 run(next,app,/已有内容同名/)
@@ -148,7 +161,7 @@ assert.equal(installed(),version)
 verifyRetained()
 openWorkspace()
 account()
-if (previous==='0.9.4'){
+if (previous==='0.9.4' || previous==='1.0.1'){
   const custom=join(app,'runtime/media/user.txt')
   writeFileSync(custom,'手动存放的文件')
   retained.set(custom,'手动存放的文件')

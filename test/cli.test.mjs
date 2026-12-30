@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { version } from '../server/connection/service.mjs'
+import { version,buildId } from '../server/connection/service.mjs'
 import { serve } from '../server/http.mjs'
 
 // 子进程运行实际命令，工作区、账号库和本地工作台响应均隔离。
@@ -60,7 +60,7 @@ test('CLI 账号列表仅将已就绪的账号显示为已连接', async t => {
       process.chdir = () => {}
       const {workspaceId}=await import('${new URL('../server/connection/endpoint.mjs',import.meta.url).href}')
       globalThis.fetch = async (url, { headers }) => Response.json(url.endsWith('/api/identity')
-        ? { app: 'muse-video', workspace: headers['X-Muse-Workspace'],version:'${version}',store:workspaceId(process.env.MUSE_VIDEO_ACCOUNTS) }
+        ? { app: 'muse-video', workspace: headers['X-Muse-Workspace'],version:'${version}',buildId:'${buildId}',store:workspaceId(process.env.MUSE_VIDEO_ACCOUNTS) }
         : { accounts: ['甲'], alias: '甲', phase: '${phase}', active: null })
     `)
     assert.deepEqual(JSON.parse(stdout), { accounts: ['甲'], connected: phase === 'ready' ? '甲' : null, active: null }, phase)
@@ -135,7 +135,7 @@ test('账号命令区分缓存与按别名实查，不输出标识和代理，�
     process.chdir=()=>{}
     globalThis.fetch=async(url,{headers,body})=>{
       if(url.endsWith('/api/identity')) return Response.json({app:'muse-video',workspace:headers['X-Muse-Workspace'],
-        version:'${version}',store:(await import('${new URL('../server/connection/endpoint.mjs',import.meta.url).href}')).workspaceId(process.env.MUSE_VIDEO_ACCOUNTS)})
+        version:'${version}',buildId:'${buildId}',store:(await import('${new URL('../server/connection/endpoint.mjs',import.meta.url).href}')).workspaceId(process.env.MUSE_VIDEO_ACCOUNTS)})
       const item={alias:'甲',key:'unlisted-id',proxy:'unlisted-proxy',quota:{planType:'FREE',remainingPercent:82,checkedAt:'2026-12-29T08:00:00Z'}}
       if(url.includes('/api/state'))return Response.json({phase:'idle',accounts:['甲'],accountInfo:[item]})
       if(url.endsWith('/api/control')&&JSON.parse(body).action==='quota'&&JSON.parse(body).alias==='甲')return Response.json(item)

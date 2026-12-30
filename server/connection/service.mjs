@@ -2,16 +2,16 @@ import {fork} from 'node:child_process'
 import {createServer,createConnection} from 'node:net'
 import {once} from 'node:events'
 import {fileURLToPath} from 'node:url'
-import {readFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {accountDir,activeFolder} from '../paths.mjs'
 import {VideoError} from '../video.mjs'
 import {announce,workspaceId} from './endpoint.mjs'
 import {explanation,reportFailure} from '../diagnostics.mjs'
+import {buildId,version} from './build-id.mjs'
+export {buildId,version}
 
 // 同一账号库只有一个进程拥有服务。系统管道既负责冷启动仲裁也代表各入口的使用期。
 const file=fileURLToPath(import.meta.url)
-export const version=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version
 const pipeName='muse-emotion-'+workspaceId(accountDir)
 const pipe=process.platform==='win32'?'\\\\.\\pipe\\'+pipeName:'\0'+pipeName
 
@@ -20,6 +20,8 @@ export function verifyService(identity,root=process.cwd()){
     throw new VideoError('工作台属于其他工作区，请核对启动目录')
   if(identity.store!==workspaceId(accountDir)||identity.version!==version)
     throw new VideoError('工作台账号库或版本不一致，请重新打开对应版本')
+  if(identity.buildId!==buildId)
+    throw Object.assign(new VideoError('后台构建版本不一致，请关闭旧工作台后重试'),{code:'SERVICE_BUILD_MISMATCH'})
 }
 
 async function connect(root) {
@@ -41,9 +43,9 @@ async function connect(root) {
     if(id.error)throw new VideoError(id.error)
     verifyService(id,root)
     if(!Number.isInteger(id.port)||id.port<1||id.port>65535)throw new VideoError('工作台端口无效')
-    return {url:'http://127.0.0.1:'+id.port,closed,close(){
+    return {url:'http://127.0.0.1:'+id.port,closed,close({wait=true}={}){
       if(!client.destroyed)client.write('release')
-      return closed
+      return wait ? closed : Promise.resolve()
     }}
   }catch(error){
     client.destroy()
@@ -73,7 +75,7 @@ export async function acquireService({root=process.cwd(),port=Number(process.env
 async function host(port,prewarm) {
   const root=process.cwd()
   const users=new Set()
-  let bootstrap=true,closing,app,pendingDriver,cleanup
+  let bootstrap=true,closing,app,pendingDriver,cleanup,supervisor
   const ready=Promise.withResolvers()
   const listener=createServer(socket=>{
     if(closing){
@@ -97,8 +99,16 @@ async function host(port,prewarm) {
   })
   async function idle(){
     if(bootstrap||users.size)return
+    // 客户端可以退出，但未完成任务必须继续由服务端 Desk 监督、重连和取片。
+    // 任务全部结束后由监督器再次调用 idle，避免服务永久占用账号库。
+    // 启动阶段如果账号库初始化失败，app.desk() 可能再次等待同一个失败的
+    // opening Promise。pendingDriver 仍在时直接走清理路径，避免服务无法退出。
+    const desk=pendingDriver ? undefined : await app?.desk?.()
+    const state=desk?.state?.()
+    if(users.size || state?.working || state?.activeTasks?.length || state?.active)return
     if(!closing)closing=(async()=>{
       try{
+        if(supervisor){clearInterval(supervisor);supervisor=undefined}
         cleanup?.()
         try{await app?.close()}
         finally{await pendingDriver?.close()}
@@ -130,7 +140,11 @@ async function host(port,prewarm) {
     pendingDriver=undefined
     if(process.env.MUSE_VIDEO_SMOKE!=='1')cleanup=announce(root,app.url)
     ready.resolve({app:'muse-video',workspace:workspaceId(root),store:workspaceId(accountDir),
-      port:Number(new URL(app.url).port),version})
+      port:Number(new URL(app.url).port),version,buildId})
+    supervisor=setInterval(()=>{
+      if(!users.size) idle().catch(error=>{console.error(explanation(error));process.exitCode=1})
+    },1000)
+    supervisor.unref?.()
     if(process.connected){
       process.once('disconnect',leave)
       process.send({ready:true})

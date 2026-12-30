@@ -129,6 +129,15 @@
 }
 
 #studio{position:relative}
+#task-list{margin-top:18px;padding:14px 16px;border:1px solid var(--control);border-radius:16px;background:var(--bg)}
+#task-list .toolbar{min-height:28px;margin-bottom:8px}
+#task-list h2{font-size:16px;margin:0}
+#task-items{display:grid;gap:6px}
+.task-row{display:flex;align-items:center;gap:10px;min-height:38px;padding:6px 8px;border-radius:10px;background:var(--pane)}
+.task-row .task-copy{min-width:0;display:grid;gap:2px;flex:1}
+.task-row strong,.task-row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-row small{color:var(--sub);font-size:12px}
+.task-row button{min-height:28px;padding:0 10px;font-size:12px}
 #draft-picker{position:absolute;right:0;top:5px;display:flex;gap:6px;color:var(--sub);font-size:13px}
 #studio:has(.co-talk:not([hidden])) #draft-picker{top:0}
 #studio .co-talk .heading{padding-right:92px}

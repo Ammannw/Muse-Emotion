@@ -59,7 +59,7 @@ export function accountCards({node,action,icon,signal,phases,control,edit,lock})
     title.append(heading)
     if(info?.signingIn)title.append(signal('connecting','登录中'))
     else if(info?.needsLogin)title.append(signal('review','需重新登录'))
-    else if(phase!=='idle')title.append(signal(phase,phase==='ready' && state.active?'跟踪中':phases[phase]))
+    else if(phase!=='idle')title.append(signal(phase,phase==='ready' && state.controlActive?'跟踪中':phases[phase]))
     const quota=node('div','quota-line')
     const plan=q?.planType==='FREE'?'免费版':q?.planType==='PAID'?'付费版':q?.planType
     const status=q?.stale&&q.checkedAt&&(q.unlimited||q.remainingPercent!=null)?'上次'+remaining(q):remaining(q)
@@ -80,11 +80,11 @@ export function accountCards({node,action,icon,signal,phases,control,edit,lock})
     const key='acct-'+alias
     const text=pending===key?(stop?'断开中…':'连接中…'):stop?'断开':phase==='error'?'重试':state.alias?'切换':'连接'
     const button=action(text,key,()=>control(key,{action:stop?'disconnect':'connect',alias}),
-      !!pending || !!state.active || phase==='connecting' || !!info?.signingIn || (!!info?.needsLogin&&!stop))
+      !!pending || !!state.controlActive || phase==='connecting' || !!info?.signingIn || (!!info?.needsLogin&&!stop))
     button.dataset.menuAction=text
     if(info?.signingIn)button.title='请等待登录完成'
     else if(info?.needsLogin)button.title='请在账号管理中重新登录'
-    if(state.active)button.title='任务查询中，暂停查询后可切换'
+    if(state.controlActive)button.title='任务查询中，暂停查询后可切换'
     const menu=action('•••','manage-'+alias,()=>edit('edit',alias))
     menu.setAttribute('aria-label','管理 '+alias)
     menu.dataset.menuAction='管理账号'

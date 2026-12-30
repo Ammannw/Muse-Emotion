@@ -13,11 +13,13 @@ import { prepare,roles,inputOf,previewDirect,addCharacter } from './guide.mjs'
 import { clip, preview, exportGif, adopt, previewFile, exportFile } from './media.mjs'
 import { pipeline } from 'node:stream/promises'
 import { Desk } from './desk.mjs'
+import { ProductionPool } from './production-pool.mjs'
 import {httpFailure,recentFailures} from './diagnostics.mjs'
 import { AccountRequests } from './accounts/requests.mjs'
 import { directory, jobs, stageForm } from './runs.mjs'
 import {environment,mediaTools} from './environment.mjs'
 import { VideoError } from './video.mjs'
+import { buildId } from './connection/build-id.mjs'
 
 import { styles, saveStyles } from './creation/styles.mjs'
 import {listDrafts,readDraft,draftFile,writeDraft} from './creation/drafts.mjs'
@@ -67,10 +69,10 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
   const workspaceId = identify(resolve(root,'..'))
   const accounts = new AccountRequests()
   const readCatalog=createCatalogReader(root)
-  let opening, currentDesk, submitting=false, writes=0
+  let opening, currentDesk, submitting=0, writes=0
   function get() {
     opening ??= open().then(driver => {
-      currentDesk = new Desk(driver, root, timing)
+      currentDesk = new ProductionPool(driver, root, timing)
       if(prewarm)currentDesk.start()
       return currentDesk
     }).catch(e => {
@@ -101,12 +103,13 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
       }
       if(path==='/api/workspace')return json(res,200,folder?.info()??{path:workspace(root),readonly:true})
       if(path==='/api/environment')return json(res,200,await environment())
-      if (path === '/api/identity') return json(res,200,{app:'muse-video',version,workspace:workspaceId,store:identify(accountDir),shared})
+      if (path === '/api/identity') return json(res,200,{app:'muse-video',version,buildId,workspace:workspaceId,store:identify(accountDir),shared})
       if (path.startsWith('/api/video/')) return video(req, res, root, decodeURIComponent(path.slice(11)))
       if (path === '/api/projects') {
         const name = new URL(req.url,url).searchParams.get('name')
         // 浏览和剪辑本地作品无需等待 Studio 账号库打开。
-        const active = currentDesk?.state().active ?? null
+        const snapshot = currentDesk?.state()
+        const active = snapshot?.activeTasks ?? snapshot?.active ?? null
         if(name)return json(res,200,detail(root,name,active))
         const {etag,body}=await readCatalog(active,query.has('report'))
         res.setHeader('ETag',etag)
@@ -165,7 +168,8 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
         if (loaded && new URL(req.url, url).searchParams.has('refresh') && !desk.task && !desk.connected)
           await desk.exclusive(() => desk.driver.refresh?.())
         const state = desk.state()
-        return json(res, 200, { app: 'muse-video', version, ...state, jobs: query.has('brief') ? undefined : jobs(root, state.active) })
+        return json(res, 200, { app: 'muse-video', version, ...state,
+          jobs: query.has('brief') ? undefined : jobs(root, state.activeTasks ?? state.active) })
       }
     }
     if (req.method === 'POST') {
@@ -177,7 +181,7 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
         if(folder.locked)throw new VideoError('工作目录正在切换，请完成后重新打开工作台')
         if(data.action==='choose')return json(res,200,await folder.choose())
         if(data.action!=='move')throw new VideoError('未知工作目录操作')
-        if(writes>1||currentDesk?.state().active||currentDesk?.logins.size)
+        if(writes>1||currentDesk?.state().activeTasks?.length||currentDesk?.logins.size)
           throw new VideoError('请等待当前任务完成后再迁移')
         return json(res,200,await folder.move(data.token))
       }
@@ -195,14 +199,15 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
         return json(res,200,await (await get()).session(name))
       }
       if(path==='/api/jobs'||path==='/api/jobs/free'||path==='/api/jobs/deliver'){
-        if(submitting)throw new VideoError('已有任务正在提交，请等待本次提交完成')
-        submitting=true
+        const desk=await get()
+        if(submitting>=desk.dispatch.settings.maxParallel)
+          throw new VideoError(`已达到最大并行制作数（${desk.dispatch.settings.maxParallel}），请等待现有任务完成或先暂停查询`)
+        submitting++
         try{
           const result=await withUpload(req,async form=>{
             if(form.get('mode')==='direct' && form.get('confirmed')!=='1')
               throw new VideoError('请先确认创作方案，再生成视频')
-            const desk=await get()
-            desk.requireFree()
+            desk.requireSlot()
             const {name,plan,rollback}=await stageForm(root,form)
             try{
               // 独立路径让旧版服务明确拒绝受限请求，防止忽略新字段后按普通任务提交。
@@ -213,11 +218,12 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
                 plan.accountKey=form.get('accountKey')||undefined
                 if(Boolean(plan.alias)!==Boolean(plan.accountKey))throw new VideoError('请重新选择制作账号')
               }
-              return await desk.send(name,plan)
+              const sent=await desk.send(name,plan)
+              return plan.warning ? {...sent,warning:plan.warning} : sent
             }catch(error){await rollback();throw error}
           })
           return json(res,202,result)
-        }finally{submitting=false}
+        }finally{submitting--}
       }
       if(path==='/api/characters')return json(res,201,await withUpload(req,form=>addCharacter(root,form)))
       if(path==='/api/import')return json(res,201,await withUpload(req,form=>importVideo(root,form)))
@@ -250,7 +256,7 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
       }
       if (path === '/api/notes') {
         const data = await input.json()
-        return json(res,200,annotate(root,data.name,data,currentDesk?.state().active))
+        return json(res,200,annotate(root,data.name,data,currentDesk?.state().activeTasks ?? currentDesk?.state().active))
       }
       if (path === '/api/review') return json(res,200,await review(root,(await input.json()).name))
       if (path === '/api/control') {

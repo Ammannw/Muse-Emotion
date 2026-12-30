@@ -59,6 +59,8 @@ export function mountComposer(host, { api, submitted }) {
   let loaded = false, sending = false, uncertain = false, focused = false, shown = []
   const objectUrls = []
   const busy = () => !loaded || sending || uncertain
+  const activeCount = () => state?.activeTasks?.length ?? (state?.active ? 1 : 0)
+  const taskFull = () => activeCount() >= (state?.policy?.maxParallel ?? 1)
   const sync=()=>{controls();save()}
   const talk=mountDiscussion(host,{api,change:sync,restart:abandonDiscussion,accountName:pick=>discussionName(state,pick)})
   const style=mountStyles(host,{api,change:sync})
@@ -86,10 +88,10 @@ export function mountComposer(host, { api, submitted }) {
     const unavailable=!state?.accounts?.some(a=>{const info=state.accountInfo?.find(x=>x.alias===a);return !info?.needsLogin&&!info?.signingIn})
     const missing=unavailable||alias.selectedOptions[0]?.disabled||changedAccount(state,choice)
     alias.disabled = busy() || !!talk.value || !state?.accounts?.length
-    const blocked=busy()||!style.selected||!!state?.active||talk.waiting
+    const blocked=busy()||!style.selected||taskFull()||talk.waiting
     generate.disabled=blocked||unavailable||!(prompt.value.trim()||talk.reply)
     send.disabled=blocked||(!talk.value&&!!missing)||!prompt.value.trim()
-    send.title=state?.active?'已有任务在跟踪':talk.waiting?'等待上一轮回复':
+    send.title=taskFull()?`已达到最大并行制作数（${state?.policy?.maxParallel ?? 1}）`:talk.waiting?'等待上一轮回复':
       !talk.value&&missing?state?.issue||'请检查账号':'Enter 仅发送文字给 Muse，素材将在确认生成时上传'
     prompt.placeholder=talk.value?'继续讨论，或确认方案生成视频…':'描述你的想法，或拖入参考素材…'
     alias.title=talk.value?'讨论锁定在 '+discussionName(state,talk.value)+'，生成前可另选制作账号':'讨论账号 · '+(alias.selectedOptions[0]?.text||'')
@@ -408,7 +410,7 @@ export function mountComposer(host, { api, submitted }) {
       return
     }
     reset()
-    await submitted(result.name)
+    await submitted(result.name,result.warning)
   }
 
   function update(next, characterNames) {

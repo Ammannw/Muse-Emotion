@@ -3,6 +3,7 @@ import {existsSync,lstatSync,readFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {locate,member,safeTitle,workspace} from './projects.mjs'
 import {directory,receipt} from './runs.mjs'
+import {validateReferenceVideos} from './guide.mjs'
 import {VideoError} from './video.mjs'
 
 function archivedFile(dir,path,label) {
@@ -41,11 +42,12 @@ export async function retryPlan(root,name) {
     if (sent.size!==size) throw new VideoError('归档素材大小已变化，请核对原版本')
     return {name,mime,role,path:file}
   })
+  const warning=await validateReferenceVideos(inputs,undefined,readFileSync(prompt,'utf8'))
   const task=randomUUID()
   if (existsSync(directory(root,task))) throw new VideoError('新任务名已使用，请重新核对任务')
   const {mode,rule,request,creative}=version
   return {name:task,plan:{
     parent:name,title:project.title,character:project.character,mode,rule,request,creative,
-    replyFormat:prior.replyFormat,prompt,inputs,freeOnly:true
+    replyFormat:prior.replyFormat,prompt,inputs,freeOnly:true,...(warning && {warning})
   }}
 }

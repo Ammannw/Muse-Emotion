@@ -19,7 +19,7 @@ function version(name,status,root){
 }
 const first=version('first','failed')
 first.message='Muse 返回服务繁忙，未收到 MP4'
-let active=null,reads=0,transfer
+let active=null,reads=0,transfer,taskLimit=1
 const controls=[],errors=[]
 const app=await serve({root:join(tmp.path,'runs'),open:async()=>({accounts:()=>[],async close(){}})})
 const browser=await chromium.launch({channel:'msedge',headless:true})
@@ -40,7 +40,7 @@ try{
     const req=route.request()
     const {pathname,searchParams}=new URL(req.url())
     const reply=json=>route.fulfill({json})
-    if(pathname==='/api/state')return reply({phase:'idle',accounts:['原账号','另一账号'],active,
+    if(pathname==='/api/state')return reply({taskLimit,phase:'idle',accounts:['原账号','另一账号'],active,
       stage:transfer?'download':'check',transfer,
       accountInfo:[{alias:'原账号',key:'a'},{alias:'另一账号',key:'b'}],deliveryRoot:active?'first':null})
     if(pathname==='/api/projects'){
@@ -121,6 +121,11 @@ try{
   assert.equal(await $('.versions').inputValue(),'first')
   assert.equal(await btn('继续制作').count(),0)
   assert.ok(await btn('续查').isDisabled())
+  taskLimit=2
+  await refresh()
+  await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='续查'&&!b.disabled))
+  assert.ok(await btn('续查').isEnabled())
+  await shot('parallel-resume')
   await $('#tasks').click()
   active=null
   version('local','unsent')

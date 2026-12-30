@@ -8,6 +8,7 @@ import {register,locate,annotate} from '../server/projects.mjs'
 import {prepare} from '../server/guide.mjs'
 import {submit} from '../server/video.mjs'
 import {retryPlan} from '../server/retry-plan.mjs'
+import {sampleVideo} from './video-fixture.mjs'
 
 async function fixture(t,mode='agent',withFiles=true) {
   const temp=mkdtempDisposableSync(join(tmpdir(),'muse-retry-'))
@@ -18,7 +19,9 @@ async function fixture(t,mode='agent',withFiles=true) {
   for (const [k,v] of Object.entries({name:'first',alias:'甲',title:'铃声',character:'团子',mode,
     prompt:mode==='direct'?direction:'只制作本轮。\n=== 视频提示词 ===\n'+direction}))form.set(k,v)
   if (withFiles) {
-    form.append('files',new File(['motion'],'示例 动作.mp4',{type:'video/mp4'}))
+    const motion=join(temp.path,'motion.mp4')
+    sampleVideo(motion)
+    form.append('files',new File([readFileSync(motion)],'示例 动作.mp4',{type:'video/mp4'}))
     form.append('roles','保留场景与动作')
     form.append('files',new File(['sheet'],'造型.png',{type:'image/png'}))
     form.append('roles','替换角色')

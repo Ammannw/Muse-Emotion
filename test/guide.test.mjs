@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempDisposableSync,readFileSync,writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { stageForm } from '../server/runs.mjs'
-import { prepare,context,previewDirect } from '../server/guide.mjs'
+import { prepare,context,previewDirect,validateReferenceVideos } from '../server/guide.mjs'
 import { register,annotate } from '../server/projects.mjs'
 test('外部稿透传。直发绑定实际素材，补拍继承选定输入和当前意见', async t=>{
   const tmp = mkdtempDisposableSync(join(tmpdir(),'mv-plan-'))
@@ -35,6 +36,20 @@ test('外部稿透传。直发绑定实际素材，补拍继承选定输入和�
   next.set('prompt','尾巴甩慢些')
   const third=await prepare(root,next,(await stageForm(root,next)).plan)
   assert.match(readFileSync(third.prompt,'utf8'),/一个角色挥手[\s\S]+动作再小些[\s\S]+1.8 秒 · 这里停一下[\s\S]+尾巴甩慢些/)
+})
+
+test('参考视频少于 96 帧时在本地阻止提交', async t=>{
+  const tmp=mkdtempDisposableSync(join(tmpdir(),'mv-reference-'))
+  t.after(()=>tmp.remove())
+  const root=join(tmp.path,'runs'), file=join(tmp.path,'short.mp4')
+  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=720x720:rate=24:duration=2',
+    '-c:v','libx264','-preset','ultrafast',file],{windowsHide:true})
+  const form=new FormData()
+  form.set('mode','direct')
+  form.set('prompt','把角色替换进动作参考')
+  form.append('files',new Blob([readFileSync(file)],{type:'video/mp4'}),'short.mp4')
+  const {plan}=await stageForm(root,form)
+  await assert.rejects(prepare(root,form,plan),/参考视频「short\.mp4」太短.*48 帧/)
 })
 
 const scene='A cat waves.\r\n\r\n0–1s: Glance up.\r\n\r\n@Image1 keeps her identity.\r\n\r\n收尾停半秒。'
@@ -89,4 +104,31 @@ test('无分界与分界歧义的旧稿保留完整原文供确认，操作要�
     writeFileSync(join(dir,'发包提示词.txt'),prompt+'\n新的分镜')
     await assert.rejects(stage(root,fields),/载入并核对/)
   }
+})
+
+test('动作参考以视频时间轴折算，不按源帧数拦截，也不误伤场景参考',async t=>{
+  const tmp=mkdtempDisposableSync(join(tmpdir(),'mv-rate-'))
+  t.after(()=>tmp.remove())
+  async function check(fps,count,role,mode){
+    const file=join(tmp.path,'sample.mp4')
+    execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','color=size=32x32:rate='+fps,
+      '-frames:v',String(count),'-c:v','libx264','-preset','ultrafast',file],{windowsHide:true})
+    const form=new FormData()
+    form.set('mode',mode);form.set('roles',role);form.set('prompt','按动作换人')
+    form.append('files',new Blob([readFileSync(file)],{type:'video/mp4'}),'ref.mp4')
+    const root=join(tmp.path,'runs')
+    return prepare(root,form,(await stageForm(root,form)).plan)
+  }
+  await assert.rejects(check(30,112,'动作参考','agent'),/3\.73.*89 帧/)
+  await assert.rejects(check(60,120,'动作参考','direct'),/48 帧/)
+  await check(15,75,'动作参考','direct')
+  await check(24,96,'动作参考','agent')
+  await check(30,88,'场景参考','direct')
+})
+
+test('轻量版缺少探测组件时提示手动核验，外部稿中的短输出要求也明确提示',async()=>{
+  const tools={locate:async()=>null}
+  const result=await validateReferenceVideos([{mime:'video/mp4',role:'原片动作和场景'}],tools,'生成约 2.93 秒、1:1 视频')
+  assert.match(result,/2\.93.*缺少媒体工具.*96 帧/)
+  assert.equal(await validateReferenceVideos([{mime:'video/mp4',role:'场景参考'}],tools),undefined)
 })

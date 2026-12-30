@@ -80,6 +80,28 @@ function catalogWarnings(items){
   }
   panel.hidden=!items.length||!['home','tasks'].includes(view)
 }
+function renderTaskList() {
+  const panel = $('#task-list')
+  const items = $('#task-items')
+  if (!panel || !items) return
+  const tasks = state?.tasks || []
+  panel.hidden = view !== 'home' || !tasks.length
+  items.replaceChildren()
+  for (const task of tasks) {
+    const row = node('div','task-row')
+    const copy = node('div','task-copy')
+    copy.append(node('strong','',task.alias || task.name),
+      node('small','',task.stage === 'download' ? waitingLabel(task.name,'received') :
+        (task.issue || (task.phase === 'retrying' ? '正在重连' : '正在跟踪原会话'))))
+    const pause = action('暂停查询','task-pause-'+task.name,async button=>{
+      button.disabled=true
+      try { await api('control',{action:'pause',name:task.name}); await refresh() }
+      catch(error) { showProblem(error.message); button.disabled=false }
+    })
+    row.append(copy,pause)
+    items.append(row)
+  }
+}
 function showProblem(text) {
   $('#problem span').textContent = text || ''
   $('#problem').hidden = !text
@@ -117,12 +139,22 @@ function timeText(input) {
   if (Number.isNaN(+d)) return ''
   return d.toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })
 }
+function activeNames() {
+  return new Set(state?.activeTasks || (state?.active ? [state.active] : []))
+}
+function slotAvailable(){
+  return activeNames().size < (state?.taskLimit ?? state?.policy?.maxParallel ?? 1)
+}
+function activeTask(name) {
+  return state?.tasks?.find(task => task.name === name)
+}
 
 const environment=setupEnvironment(api)
 const accountsUI=setupAccounts({api,refresh,node,action,icon,signal,phases,control,failures,notice})
-const composer=mountComposer($('#composer'),{api,submitted: async name=>{
+const composer=mountComposer($('#composer'),{api,submitted: async (name,warning)=>{
   await refresh()
   await openVersion(name,{follow:name})
+  if(warning)notice(warning)
 }})
 const proxyPanel=setupProxySettings({container:$('#proxy-settings'),api,refresh,node,action})
 composer.mountPrompts($('#prompt-settings'))
@@ -144,13 +176,15 @@ $('.settings-tabs').onclick=e=>{
 let selected, selectedState, following, detailSeq = 0
 const session=sessionViewer({api,node,action})
 function versionState(project,v){
-  return JSON.stringify([v.status,v.message,state?.active,project.versions.map(item=>[item.name,item.status])])
+  return JSON.stringify([v.status,v.message,state?.activeTasks,slotAvailable(),project.versions.map(item=>[item.name,item.status])])
 }
 
 function waitingLabel(name,status){
-  if(name===state?.active && state.stage==='download'){
-    if(state.phase==='retrying')return '正在重连'
-    const {bytes,total}=state.transfer||{}
+  const task=activeTask(name)
+  const taskState=task || (name===state?.active ? state : null)
+  if(taskState?.stage==='download'){
+    if(taskState.phase==='retrying')return '正在重连'
+    const {bytes,total}=taskState.transfer||{}
     if(total && bytes===total)return '核对原片'
     return total?'下载中 · '+Math.floor(100*bytes/total)+'%':'正在下载'
   }
@@ -171,6 +205,7 @@ function render() {
   $('#diagnostics').hidden=view!=='people'
   grid.setAttribute('aria-label',view==='tasks'?'作品':'账号')
   if (!state) return
+  renderTaskList()
   catalogWarnings(libraryIssues)
   if(view==='home'){composer.update(state,characters);portraits(characters)}
   accountsUI.update(state)
@@ -190,7 +225,7 @@ function render() {
     const waiting=$('#detail .waiting[data-task]')
     if(waiting)waiting.textContent=waitingLabel(waiting.dataset.task,waiting.dataset.status)
   }
-  const next=JSON.stringify([view,library.query(),view==='people'?null:previousCatalog?.etag||projects,pending,[...failures],state.accounts,state.accountInfo,state.alias,state.phase,state.active,state.deliveryRoot,state.issue,view==='people'?state.lastSeen:null])
+  const next=JSON.stringify([view,library.query(),view==='people'?null:previousCatalog?.etag||projects,pending,[...failures],state.accounts,state.accountInfo,state.alias,state.phase,state.active,state.activeTasks,state.tasks,state.taskLimit,state.deliveryRoot,state.issue,view==='people'?state.lastSeen:null])
   if(next===signature) return
   signature=next
   if (view==='detail') {
@@ -225,7 +260,7 @@ async function openVersion(name,{follow}={}) {
     const {project:p,version:v}=d
     selected=v.name
     selectedState=versionState(p,v)
-    following=follow===undefined ? (state?.active===name ? v.deliveryRoot||state.deliveryRoot||name : null) : follow
+    following=follow===undefined ? (activeNames().has(name) ? v.deliveryRoot||activeTask(name)?.deliveryRoot||name : null) : follow
     view='detail'
     render()
     const row=node('div','toolbar')
@@ -240,7 +275,7 @@ async function openVersion(name,{follow}={}) {
     const area=node('div','focus')
     const options=node('div','options')
     const status=node('div','heading')
-    const active=state?.active===v.name
+    const active=activeNames().has(v.name)
     status.append(signal(v.status,labels[v.status]||'待核对'),node('span','meta',v.alias))
     let resume
     if(!['unsent','invalid','downloaded'].includes(v.status) && v.mode!=='import'){
@@ -249,7 +284,7 @@ async function openVersion(name,{follow}={}) {
         following=null
         try {await api('control',{action:active?'pause':'resume',name,background:true});await refresh();if(selected===name)await openVersion(name,{follow:null})}
         catch(e){showProblem(e.message);button.disabled=false}
-      },state?.phase==='local'||!!state?.active&&!active)
+      },state?.phase==='local'||!slotAvailable()&&!active)
       if(!active)resume=button
       button.title=state?.phase==='local'?state.issue:active?'暂停本机查询':'核对原会话并取回迟到附件'
       status.append(button)
@@ -272,7 +307,7 @@ async function openVersion(name,{follow}={}) {
       options.append(abandonRow)
     }
     if(v.message)options.append(node('p',active?'meta':'error',v.message))
-    if(d.canRecover&&!state?.active){
+    if(d.canRecover&&!active&&slotAvailable()){
       const recover=action('继续制作','recover',async b=>{
         if(!await ask('继续制作？','先核查原会话。如仍未收到视频，自动换号并制作新版本。','继续制作'))return
         if(selected!==name||!b.isConnected)return
@@ -406,9 +441,10 @@ $('#diagnostics').ontoggle=async()=>{
     }
     if(recent.length){
       const list=node('ul','local-events')
-      for(const {at,scene,message} of recent){
+      for(const {at,scene,message,stage,operation,code,retryAttempt} of recent){
+        const details=[message,stage,operation,code,retryAttempt>0?'第 '+retryAttempt+' 次重连':''].filter(Boolean).join(' · ')
         const row=node('li')
-        row.append(node('time','',timeText(at)),node('strong','',scene),node('span','',message))
+        row.append(node('time','',timeText(at)),node('strong','',scene),node('span','',details))
         list.append(row)
       }
       host.append(list)
@@ -440,7 +476,7 @@ $('#people').onclick=$('#connection').onclick=()=>switchView('people')
 $('#refresh').onclick=()=>refresh(true)
 async function poll(firstLoad = false) {
   if (!document.hidden) await refresh(firstLoad)
-  setTimeout(poll, state?.active || pending ? 1500 : 5000)
+  setTimeout(poll, state?.activeTasks?.length || state?.active || pending ? 1500 : 5000)
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
 poll(true)

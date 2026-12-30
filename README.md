@@ -1,8 +1,8 @@
 <div align="center">
   <img src="web/mark.svg" alt="" width="66">
   <h1>Muse Emotion</h1>
-  <p><strong>Windows x64　·　v1.0.1</strong></p>
-  <p><strong><a href="https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Standard-x64.exe">下载标准版 · 推荐</a></strong>　·　<a href="https://github.com/Ammannw/Muse-Emotion/releases/tag/v1.0.1">全部安装包</a></p>
+  <p><strong>Windows x64　·　v1.0.2</strong></p>
+  <p><strong><a href="https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.2/Muse-Emotion-1.0.2-Standard-x64.exe">下载标准版 · 推荐</a></strong>　·　<a href="https://github.com/Ammannw/Muse-Emotion/releases/tag/v1.0.2">全部安装包</a></p>
   <p><a href="desktop/installed.md">使用手册</a>　·　<a href="docs/build-preview.md">从源码构建</a>　·　<a href="handbook/README.md">Agent 指南</a>　·　<a href="CHANGELOG.md">版本记录</a></p>
 </div>
 
@@ -18,7 +18,7 @@
 
 **按作品保存每一版**　每一版都保留参考素材、发送给 Muse 的提示词、原片和导出参数。可以逐帧写批注，点导出的 GIF 放大预览。右键作品卡片选择「设为成品」，有多份 GIF 时可用左右键切换预览，选中最满意的一份。成品可右键复制到聊天窗口。
 
-**多账号调度与断点续传**　可以手选账号，也可以让工作台优先使用免费额度，按剩余额度或账号顺序调度。下载中断后，工作台会回到原会话核对附件。文件未变且支持续传时，自动从上次停下的位置继续下载。
+**多账号调度与受控并行**　可以手选账号，也可以让工作台优先使用免费额度，按剩余额度或账号顺序调度。设置里的最大并行制作数默认是 1，调到 2 时每条任务会占用不同账号，并在创作页显示任务列表，可单独暂停和续查。下载中断后，工作台会回到原会话核对附件。文件未变且支持续传时，自动从上次停下的位置继续下载。
 
 **让 Agent 全程参与创作**　外部 Agent 可以按[工作台说明书](handbook/README.md)读取创作规范和已有批注，编写提示词、提交制作、取回原片、逐帧审片，再导出 GIF。制作记录和导出文件都保存在同一件作品里，随时可以打开查看或继续调整。
 
@@ -28,17 +28,19 @@
 
 ## 下载
 
-一般选**标准版**，自带剪辑和导出所需的媒体工具。已经安装 1.0.0 的用户，关闭工作台后运行新版安装包即可升级。
+动作参考按视频轨道时长折算为每秒 24 帧，至少需要 96 帧。若缺少媒体工具或无法确认时长，请人工核对。制作工具明确拒绝参数后，打开制作会话查看原因，修正素材再提交。
+
+一般选**标准版**，自带剪辑和导出所需的媒体工具。已经安装 1.0.0 或 1.0.1 的用户，关闭工作台后运行新版安装包即可升级。
 
 | Windows x64 | 适合谁 | 包含的组件 |
 | --- | --- | --- |
-| **[标准版 · 推荐](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Standard-x64.exe)** · 46 MB | 下载后直接剪辑和导出 GIF | 工作台、Node、Python、FFmpeg 和 FFprobe |
-| [轻量版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Lite-x64.exe) · 37 MB | 已有 FFmpeg 或暂时只写草稿 | 工作台、Node 和 Python，可按需下载媒体工具 |
-| [离线完整版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/Muse-Emotion-1.0.1-Full-x64.exe) · 463 MB | 断网装机或缺少系统组件 | 标准版和微软 WebView2、.NET Framework 4.8 离线安装程序 |
+| **[标准版 · 推荐](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.2/Muse-Emotion-1.0.2-Standard-x64.exe)** · 46 MB | 下载后直接剪辑和导出 GIF | 工作台、Node、Python、FFmpeg 和 FFprobe |
+| [轻量版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.2/Muse-Emotion-1.0.2-Lite-x64.exe) · 37 MB | 已有 FFmpeg 或暂时只写草稿 | 工作台、Node 和 Python，可按需下载媒体工具 |
+| [离线完整版](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.2/Muse-Emotion-1.0.2-Full-x64.exe) · 463 MB | 断网装机或缺少系统组件 | 标准版和微软 WebView2、.NET Framework 4.8 离线安装程序 |
 
 三个版本功能相同。覆盖安装会保留账号、草稿、作品和设置。换回轻量版会移除标准版随附的媒体工具。系统已有 .NET Framework 4.8 和 WebView2 时，三版都可离线安装。登录和在线创作仍需网络及本机 Edge 或 Chrome。
 
-[校验文件](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/SHA256SUMS.txt)　·　[FFmpeg 对应源码](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.1/FFmpeg-Source.zip)　·　[第三方许可](THIRD_PARTY_NOTICES.md)
+[校验文件](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.2/SHA256SUMS.txt)　·　[FFmpeg 对应源码](https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.2/FFmpeg-Source.zip)　·　[第三方许可](THIRD_PARTY_NOTICES.md)
 
 <details>
 <summary>安装与使用</summary>

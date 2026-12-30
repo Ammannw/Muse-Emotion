@@ -53,7 +53,9 @@ export async function withWorkbench(state,fn) {
   const service=await acquireService({prewarm:false})
   url=service.url
   try{return await fn(url)}
-  finally{await service.close()}
+  // 释放本次 CLI 租约即可。后台服务在有未完成任务时由监督器继续托管，
+  // 避免命令退出把原任务直接关闭成暂停。
+  finally{await service.close({wait:false})}
 }
 
 // 进度只写 stderr，供脚本读取的 stdout 仍是原结果。只输出受信文案，不转发会话和账号信息。
@@ -75,13 +77,20 @@ function progress() {
       return console.error(reason+'，本地已停止跟踪，请核对原任务，勿重复提交')
     }
     if (status==='verifying') message='核查原会话与迟到附件'
-    else if (state?.phase==='retrying') message=downloading && state.issue?.startsWith('下载超时') ?
-      '下载超时，正在重连原会话':'连接中断，正在重连原会话'
+    else if (state?.phase==='retrying') {
+      const issue=String(state.issue||'')
+      if (downloading && issue.includes('超时')) message='视频下载超时，正在重连原会话'
+      else if (issue.includes('视频传输中断') || issue.includes('视频下载连接中断')) message='视频传输中断，正在重连原会话'
+      else if (issue.includes('会话回查超时')) message='会话回查超时，正在重连原会话'
+      else if (issue.includes('Muse 工作区暂不可用')) message='Muse 工作区暂不可用，正在重连原会话'
+      else if (issue.includes('协议桥接进程中断')) message='协议桥接进程中断，正在重连原会话'
+      else message='连接中断，正在重连原会话'
+    }
     else if (downloading) {
       const {bytes,total}=state.transfer||{}
       message=total ? '正在下载原片 '+Math.floor(bytes*10/total)*10+'%' : '正在下载并核对附件'
     }
-    else if (status==='no_video') message='已有回复，等待附件'
+    else if (status==='no_video') message='已有回复，等待附件。可查看制作会话核对工具结果，勿重复提交'
     else if (status==='received') message='等待 Muse 回片'
     else message='正在核对收件'
     const now=Date.now()
@@ -119,6 +128,7 @@ async function remote(action, dir, plan) {
     const route = action==='submit' && !plan.singleAttempt ? '/api/jobs/deliver' :
       action==='submit'||plan.freeOnly===true ? '/api/jobs/free' : '/api/jobs'
     result = await request(route, form)
+    if(result.warning)console.error(result.warning)
     if (action === 'send') {
       await sleep(3500)
       const state = await request('/api/state')
@@ -136,7 +146,8 @@ async function remote(action, dir, plan) {
     const state = await request('/api/state')
     // 只跟随本次实际替换的任务，不能把并行的无关任务误作本次回片。
     const seen=new Set([name])
-    while(state.active!==name && (action==='submit'||action==='recover')) {
+    const tracking=()=>state.activeTasks?.includes(name) ?? (state.active===name)
+    while(!tracking() && (action==='submit'||action==='recover')) {
       const next=state.jobs.find(j=>j.replaces===name && !seen.has(j.name))
       if(!next)break
       name=next.name
@@ -145,12 +156,13 @@ async function remote(action, dir, plan) {
       console.error('已新开版本，正在跟踪 '+name)
     }
     const job=state.jobs.find(j=>j.name===name) ?? result
-    if (state.active !== name) {
-      update(job.status,state,true)
-      if (state.phase === 'error' && state.issue) throw new VideoError(state.issue)
+    const current=state.tasks?.find(item=>item.name===name) ?? (state.tasks ? {} : state)
+    if (!tracking()) {
+      update(job.status,current,true)
+      if (current.phase === 'error' && current.issue) throw new VideoError(current.issue)
       return job
     }
-    update(job.status==='failed'||job.status==='exhausted'?'verifying':job.status,state)
+    update(job.status==='failed'||job.status==='exhausted'?'verifying':job.status,current)
     await sleep(2000)
   }
 }

@@ -12,6 +12,32 @@ import { explanation, reportFailure } from './diagnostics.mjs'
 
 export { explanation }
 
+function operationFor(stage) {
+  if (stage === 'download') return 'video.download'
+  if (stage === 'check' || stage === 'confirm' || stage === 'generate') return 'chat.history'
+  if (stage === 'submit') return 'chat.send'
+  if (stage === 'connect') return 'gateway.connect'
+  return 'gateway'
+}
+
+function interruptionMessage(stage, code) {
+  if (auth(code ? { code } : {})) return '登录已失效，已暂停续查'
+  if (stage === 'download') {
+    if (code === 'DOWNLOAD_IDLE' || code === 'ETIMEDOUT' || code === 'TIMEOUT') return '视频下载超时'
+    if (code === 'DOWNLOAD_INTERRUPTED') return '视频传输中断'
+    return '视频下载连接中断'
+  }
+  if (stage === 'check' || stage === 'confirm' || stage === 'generate') {
+    if (code === 'TIMEOUT' || code === 'ETIMEDOUT') return '会话回查超时'
+    if (code === 'VM_UNAVAILABLE') return 'Muse 工作区暂不可用'
+    if (code === 'BRIDGE_UNAVAILABLE' || code === 'BRIDGE_CLOSED') return '协议桥接进程中断'
+    return '会话回查连接中断'
+  }
+  if (stage === 'submit') return '发送制作请求时连接中断'
+  if (stage === 'connect') return '连接 Muse 时中断'
+  return '工作台连接中断'
+}
+
 export function resolveAccount(accounts, { alias, accountKey: key }) {
   const matches = accounts.filter(a => key ? accountKey(a.id) === key : a.alias === alias)
   if (matches.length !== 1) throw new VideoError('找不到唯一的原账号，请核对账号列表')
@@ -20,7 +46,7 @@ export function resolveAccount(accounts, { alias, accountKey: key }) {
 
 // 同一个队列管理连接、提交、回查和退出。只在上一次操作结束后安排下一次计时。
 export class Desk {
-  constructor(driver, root, { heartbeat = 30_000, poll = 12_000, retry = 1000, book } = {}) {
+  constructor(driver, root, { heartbeat = 30_000, poll = 12_000, retry = 1000, book, sharedDriver = false } = {}) {
     this.driver = driver
     this.root = root
     this.logins = new Map()
@@ -29,6 +55,7 @@ export class Desk {
     this.heartbeat = heartbeat
     this.poll = poll
     this.retry = retry
+    this.sharedDriver = sharedDriver
     this.tail = Promise.resolve()
     this.shutdown = new AbortController()
     this.phase = 'idle'
@@ -121,7 +148,10 @@ export class Desk {
   exclusive(fn) {
     if (this.closing) return Promise.reject(new VideoError('工作台正在关闭'))
     clearTimeout(this.timer)
-    const operation = this.tail.then(fn)
+    const operation = this.tail.then(async()=>{
+      try { return await fn() }
+      finally { if(this.onIdle && !this.task && !this.switching)await this.onIdle() }
+    })
     // 错误通过 operation 返回调用方。队列本身必须允许后续操作。
     const settled = () => { if (this.tail === tail && !this.closing) this.schedule() }
     const tail = operation.then(settled, settled)
@@ -139,6 +169,11 @@ export class Desk {
         this.phase = 'error'
         this.issue = reportFailure(this.root,this.task ? 'tracking' : 'connection',e)
         clearTimeout(this.timer)
+        if(this.task){
+          try { this.record('paused',this.issue,undefined,{recordIncident:false}) }
+          catch(error){ this.issue=explanation(error) }
+          this.onIdle?.().catch(error=>{this.issue=explanation(error)})
+        }
       })
     }, Math.max(0, due - Date.now()))
     this.timer.unref()
@@ -171,6 +206,7 @@ export class Desk {
 
   async select(account, refreshQuota = false) {
     this.requireAvailable(account.alias)
+    this.claim?.(account.id)
     if (this.selected?.id === account.id && this.phase === 'ready') return
     await this.release()
     this.selected = account
@@ -222,6 +258,12 @@ export class Desk {
     this.touch()
     // 预热单独查询。发送已有使用前检查，按原账号回查沿用该轮的额度记录。
     const prewarm = !using && !pinned
+    if(!pinned && this.unavailable){
+      const blocked=this.unavailable()
+      if(exclude instanceof Set)for(const id of exclude)blocked.add(id)
+      else if(exclude)blocked.add(exclude)
+      exclude=blocked
+    }
     return this.dispatch.select({pinned,exclude,using,freeOnly},a=>this.select(a,prewarm),e=>auth(e)||network.has(e.code))
   }
 
@@ -247,11 +289,11 @@ export class Desk {
     })
   }
 
-  record(status, message, retryReason) {
+  record(status, message, retryReason, { recordIncident = true } = {}) {
     const { name, dir } = this.task
     const stage = this.stage
     try {
-      if (message || ['unknown', 'failed', 'exhausted'].includes(status))
+      if (recordIncident && (message || ['unknown', 'failed', 'exhausted'].includes(status)))
         incident(dir, stage, message || status)
       progress(dir, status, stage, message, retryReason)
     }
@@ -271,28 +313,37 @@ export class Desk {
     return { name, status, stage, message }
   }
 
-  async lost(e) {
+  async lost(e, {dir,stage=this.stage || 'connect',operation=operationFor(stage)}={}) {
+    const retryAttempt = this.failures
     try {
       if (this.connected && auth(e)) await this.driver.expire?.(this.selected.id)
     } finally { await this.drop() }
-    this.issue = reportFailure(this.root,this.task ? 'tracking' : 'connection',e)
+    this.issue = reportFailure(this.root,this.task ? 'tracking' : 'connection',e,{stage,operation,retryAttempt})
+    const problem = operation==='gateway.ping' && network.has(e.code) ? '心跳检查中断' :
+      network.has(e.code)||auth(e) ? interruptionMessage(stage,e?.code) : this.issue
     if (!network.has(e.code)) {
       this.phase = 'error'
-      if (this.task) return this.record('paused', this.issue)
+      if (this.task) {
+        try { incident(this.task.dir,stage,problem,{code:e?.code,operation,retryAttempt}) }
+        catch(error){ this.issue+=' · '+explanation(error) }
+        return this.record('paused', this.issue, undefined, {recordIncident:false})
+      }
       return
     }
     this.phase = 'retrying'
     this.retryAt = Date.now() + Math.min(30_000, this.retry * 2 ** this.failures++)
     if (this.task) {
-      const problem=this.stage==='download' ? {
-        DOWNLOAD_IDLE:'下载超时，60 秒未收到新数据',
-        DOWNLOAD_INTERRUPTED:'视频传输中断',
-        TIMEOUT:'下载响应超时', ETIMEDOUT:'下载响应超时'
-      }[e.code] || '下载连接中断' : '连接中断'
-      if(this.stage==='download')this.issue=problem
-      return this.record(this.task.last || 'unconfirmed', problem+'，正在重连')
+      this.stage=stage
+      try { incident(this.task.dir,stage,problem,{code:e?.code,operation,retryAttempt}) }
+      catch(error){
+        this.phase='error'
+        this.issue=explanation(error)
+        return this.record('paused',this.issue,undefined,{recordIncident:false})
+      }
+      this.issue=problem
+      return this.record(this.task.last || 'unconfirmed', problem+'，正在重连原会话', undefined, {recordIncident:false})
     }
-    incident(this.root, 'connect', this.issue)
+    incident(dir || this.root, stage, problem, {code:e?.code,operation,retryAttempt})
   }
 
   async complete(status,message,retryReason) {
@@ -395,21 +446,22 @@ export class Desk {
 
   send(name, plan) {
     // 指定账号和明确要求单次的任务都不自动跨号。
-    const delivery=plan.delivery && !plan.alias ? {root:name,exclude:new Set()} : undefined
-    return this.exclusive(()=>this.sendAttempt(name,plan,delivery))
+    const routing=!plan.alias ? {exclude:new Set()} : undefined
+    const delivery=plan.delivery && !plan.alias ? {root:name,exclude:routing.exclude} : undefined
+    return this.exclusive(()=>this.sendAttempt(name,plan,delivery,routing))
   }
 
-  async sendAttempt(name, plan, delivery) {
+  async sendAttempt(name, plan, delivery, routing=delivery) {
     this.requireFree()
     const dir = directory(this.root, name)
     if (existsSync(join(dir, 'receipt.json'))) throw new VideoError('已有回执，请续查原任务')
     this.stage = 'connect'
     try {
       if (plan.accountKey) this.verifySelection(plan.alias,plan.accountKey)
-      try { await this.choose(plan.alias,delivery?.exclude,true,plan.accountKey,plan.freeOnly) }
+      try { await this.choose(plan.alias,routing?.exclude,true,plan.accountKey,plan.freeOnly) }
       catch (e) {
-        incident(dir, 'connect', explanation(e))
-        if (network.has(e.code)) await this.lost(e)
+        if (network.has(e.code)) await this.lost(e,{dir})
+        else incident(dir,'connect',explanation(e),{code:e.code,operation:'gateway.connect'})
         throw e
       }
       this.stage = 'submit'
@@ -420,14 +472,14 @@ export class Desk {
           () => register(this.root, name, request))
       } catch (e) {
         if (!existsSync(join(dir, 'receipt.json'))) {
-          incident(dir, 'submit', explanation(e))
+          if (!network.has(e.code)) incident(dir,'submit',explanation(e),{code:e.code,operation:'chat.send'})
           // 创建会话时登录失效，尚未写入发送回执，重选账号仍属于原版本。
           if (delivery && auth(e)) {
             delivery.exclude.add(this.selected.id)
             await this.lost(e)
-            return await this.sendAttempt(name,plan,delivery)
+            return await this.sendAttempt(name,plan,delivery,routing)
           }
-          if (network.has(e.code) || auth(e)) await this.lost(e)
+          if (network.has(e.code) || auth(e)) await this.lost(e,{dir})
           throw e
         }
         data = receipt(dir)
@@ -438,7 +490,7 @@ export class Desk {
       }
       this.task = { name, dir, data, delivery, automatic: !plan.alias }
       this.stage = 'confirm'
-      const result = this.record('unconfirmed')
+      const result = this.record('unconfirmed',plan.warning,undefined,{recordIncident:false})
       this.nextPoll = Date.now() + Math.min(3000, this.poll)
       return result
     } finally {
@@ -501,7 +553,7 @@ export class Desk {
     if(this.task?.name===name && this.stage==='download')this.task.stop?.abort()
     return this.exclusive(() => {
       if (!this.task || this.task.name !== name) throw new VideoError('该任务当前没有在查询')
-      return this.record('paused')
+      return this.record('paused','已手动暂停本机查询',undefined,{recordIncident:false})
     })
   }
 
@@ -522,7 +574,7 @@ export class Desk {
         try {
           await this.driver.ping(this.selected.id)
           this.seen()
-        } catch (e) { return this.lost(e) }
+        } catch (e) { return this.lost(e,{stage:'connect',operation:'gateway.ping'}) }
       }
     })
   }
@@ -532,8 +584,8 @@ export class Desk {
     this.shutdown.abort()
     this.closing ??= this.tail.then(async () => {
       await Promise.allSettled(this.logins.values())
-      try { if (this.task) this.record('paused') }
-      finally { await this.driver.close() }
+      try { if (this.task) this.record('paused','后台关闭，已暂停本机查询',undefined,{recordIncident:false}) }
+      finally { if (!this.sharedDriver) await this.driver.close() }
     })
     return this.closing
   }

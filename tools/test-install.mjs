@@ -10,10 +10,14 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 
 const {version:appVersion}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'))
-const edition=process.env.MUSE_EDITION||'Standard'
+assert.equal(process.env.MUSE_INSTALL_EDITION,undefined,'安装测试使用 MUSE_EDITION，请检查变量名')
+const edition=process.argv[2] || process.env.MUSE_EDITION || 'Standard'
 assert.ok(['Lite','Standard','Full'].includes(edition))
 const bundled=edition!=='Lite'
 const setup=resolve('release/Muse-Emotion-'+appVersion+'-'+edition+'-x64.exe')
+const {createHash}=await import('node:crypto')
+const digest=createHash('sha256').update(readFileSync(setup)).digest('hex')
+console.log('Testing',edition,setup,digest)
 const evidence=resolve(process.env.MUSE_REVIEW_DIR||'runs/ui-review/installed-'+edition)
 mkdirSync(evidence,{recursive:true})
 using temp=mkdtempDisposableSync(join(tmpdir(),'muse-clean-'))
@@ -71,7 +75,7 @@ function checkMotion(gif) {
   const result=streams(motion.path)
   assert.deepEqual(result.map(s=>s.codec_name),['h264'])
   const [clip]=result
-  assert.deepEqual([clip.width,clip.height,clip.avg_frame_rate,Number(clip.nb_read_frames),Number(clip.duration)],[720,720,'24/1',24,1])
+  assert.deepEqual([clip.width,clip.height,clip.avg_frame_rate,Number(clip.nb_read_frames),Number(clip.duration)],[720,720,'24/1',96,4])
 }
 async function server(fn) {
   const p=spawn(node,[...flag,join(app,'server/index.mjs'),'--desktop'],{cwd:base,env,windowsHide:true,stdio:['pipe','pipe','inherit']})
@@ -92,6 +96,17 @@ try {
     assert.throws(()=>run(join(os,'System32','where.exe'),['/q',tool+'.exe']),{status:1},tool+' found on isolated PATH')
   run(setup,['--isolated',app])
   assert.ok(existsSync(join(app,'installed.flag')))
+  const installed=JSON.parse(readFileSync(join(app,'package.json'),'utf8'))
+  assert.equal(installed.version,appVersion)
+  const {fingerprint,buildId}=await import('../server/connection/build-id.mjs')
+  // 公开源码的旧作映射必须为空。内部打包替换映射后，其余后台模块仍应逐个匹配。
+  const legacy=readFileSync(join(app,'server/legacy.mjs'),'utf8').replaceAll('\r\n','\n')
+  assert.equal(legacy,'export const legacyGroups = []\nexport const characters = []\n')
+  if(legacy===readFileSync(resolve('server/legacy.mjs'),'utf8').replaceAll('\r\n','\n'))
+    assert.equal(fingerprint(app),buildId,'安装的后台与源码不一致')
+  else for(const name of readdirSync(resolve('server'),{recursive:true}).filter(n=>n.endsWith('.mjs')&&n!=='legacy.mjs'))
+    assert.deepEqual(readFileSync(join(app,'server',name)),readFileSync(resolve('server',name)),name)
+  for(const name of ['connection/build-id','production-pool','creation/outcome'])assert.ok(existsSync(join(app,'server',name+'.mjs')),name)
   assert.ok(!existsSync(user))
   const files=readdirSync(app,{recursive:true})
   assert.ok(!files.some(f=>/\.(vault|dpapi|db|pyc)$|(^|[\\/])(runs|projects|成品|参考|data|profiles)([\\/]|$)/i.test(f)),'unexpected data in package')
@@ -256,7 +271,7 @@ try {
       assert.equal(check.codec_name,'gif')
       assert.equal(Number(check.nb_frames),12)
       await shot('edit')
-      checkMotion(gif)
+      checkMotion(sample('动作参考.gif',4,'-vf','scale=320:320','-f','gif'))
       const movie=await importClip(mov,12)
       const output=agent('export',movie)
       assert.equal(Number(streams(join(work,output.path))[0].nb_read_frames),12)
@@ -354,6 +369,7 @@ try {
   assert.ok(existsSync(gif)&&existsSync(join(user,'Accounts','fleet.db')))
   assert.ok(existsSync(edited))
   console.log('Isolated uninstall preserved user data')
+  writeFileSync(join(evidence,'verified.json'),JSON.stringify({edition,version:appVersion,digest,completed:new Date().toISOString()},null,2))
 } catch(e) {
   for(const file of readdirSync(base).filter(x=>x.endsWith('.log')))
     copyFileSync(join(base,file),join(evidence,file))

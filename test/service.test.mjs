@@ -97,3 +97,48 @@ test('工作区改变时仍以原账号库为准，关闭中的最后一个入�
       MUSE_VAULT_BACKEND:'env',MUSE_VAULT_KEY:randomBytes(32).toString('hex'),
       NODE_OPTIONS:'--import='+pathToFileURL(preload).href}})
 })
+
+test('服务身份拒绝无指纹及旧实现，任务代码变化和纯换行差异分别处理',async()=>{
+  const {buildId,version,verifyService}=await import('../server/connection/service.mjs')
+  const {fingerprint}=await import('../server/connection/build-id.mjs')
+  const {accountDir}=await import('../server/paths.mjs')
+  const {workspaceId}=await import('../server/connection/endpoint.mjs')
+  const {cpSync}=await import('node:fs')
+  const identity={app:'muse-video',version,workspace:workspaceId(),store:workspaceId(accountDir)}
+  assert.throws(()=>verifyService(identity),{code:'SERVICE_BUILD_MISMATCH'})
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'me-build-'))
+  for(const folder of ['server','tools'])cpSync(resolve(folder),join(tmp.path,folder),{recursive:true})
+  const file=join(tmp.path,'server/desk.mjs')
+  const source=readFileSync(file,'utf8')
+  writeFileSync(file,source.replace(/\r?\n/g,'\r\n'))
+  assert.equal(fingerprint(tmp.path),buildId)
+  writeFileSync(file,source+'\n// changed\n')
+  assert.throws(()=>verifyService({...identity,buildId:fingerprint(tmp.path)}),{code:'SERVICE_BUILD_MISMATCH'})
+  verifyService({...identity,buildId})
+})
+
+test('最后一个客户端退出后监督器保留进行中任务，终态后自动释放账号库', {timeout:20000},async()=>{
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'me-supervisor-'))
+  const preload=join(tmp.path,'task.mjs')
+  writeFileSync(preload,[
+    "import {ProductionPool} from '"+new URL('../server/production-pool.mjs',import.meta.url).href+"'",
+    "import {existsSync} from 'node:fs'",
+    "const state=ProductionPool.prototype.state",
+    "ProductionPool.prototype.state=function(){return existsSync('finished')?state.call(this):{activeTasks:['pending']}}"
+  ].join('\n'))
+  const script=[
+    "import {acquireService} from '"+new URL('../server/connection/service.mjs',import.meta.url).href+"'",
+    "import {existsSync,writeFileSync} from 'node:fs'",
+    "import {setTimeout as delay} from 'node:timers/promises'",
+    "import assert from 'node:assert/strict'",
+    "const service=await acquireService({port:0,prewarm:false})",
+    "try{await service.close({wait:false});await service.closed;await delay(1150)",
+    "assert.ok(existsSync('accounts/fleet.lock'));assert.ok((await fetch(service.url+'/api/identity')).ok)}",
+    "finally{writeFileSync('finished','done')}",
+    "while(existsSync('accounts/fleet.lock'))await delay(30)",
+    "assert.equal(existsSync('settings/desktop-port.json'),false)"
+  ].join('\n')
+  await promisify(execFile)(process.execPath,['--input-type=module','-e',script],{cwd:tmp.path,windowsHide:true,timeout:15000,
+    env:{...process.env,MUSE_VIDEO_ACCOUNTS:'accounts',MUSE_VAULT_BACKEND:'env',MUSE_VAULT_KEY:randomBytes(32).toString('hex'),
+      NODE_OPTIONS:'--import='+pathToFileURL(preload).href}})
+})

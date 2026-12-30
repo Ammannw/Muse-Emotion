@@ -27,7 +27,7 @@ export function setupAccounts({api,refresh,node,action,icon,signal,phases,contro
   sheet.append(heading,form)
   const labels={add:'添加账号',rename:'更改名称',login:'重新登录',proxy:'网络代理',remove:'移除账号'}
   let controller, state
-  const connected=()=>state.active||['ready','retrying','connecting'].includes(state.phase)
+  const connected=()=>state.controlActive||['ready','retrying','connecting'].includes(state.phase)
   sheet.oncancel=e=>{if(controller){e.preventDefault();if(!close.disabled)controller.abort()}}
   sheet.onclose=()=>form.replaceChildren()
   function open(kind,alias='') {
@@ -122,7 +122,7 @@ export function setupAccounts({api,refresh,node,action,icon,signal,phases,contro
   }
   function lock(button,current,info) {
     const reason=state.offline?'账号库暂不可用':info?.signingIn?'该账号正在登录':
-      current&&connected()?(state.active?'请先暂停查询并断开连接':'请先断开当前连接，再修改配置'):''
+      current&&connected()?(state.controlActive?'请先暂停查询并断开连接':'请先断开当前连接，再修改配置'):''
     button.disabled=!!reason
     button.title=reason||button.getAttribute('aria-label')||''
   }

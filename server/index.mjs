@@ -27,11 +27,12 @@ try {
   if(service.closed)service.closed.then(()=>{
     if(!closing){
       console.error('工作台服务已断开')
-      process.exitCode=1
+      process.exitCode=2
       process.stdin.pause()
     }
   })
 }catch(error){
+  if(process.argv.includes('--desktop'))console.log('MUSE_START_ERROR '+explanation(error).replace(/[\r\n]+/g,' '))
   console.error(explanation(error))
   process.exitCode=1
 }
