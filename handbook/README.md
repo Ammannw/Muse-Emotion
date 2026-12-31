@@ -91,7 +91,7 @@ node tools/workbench.mjs inspect gesture-a
 
 ## 3. 提交或恢复
 
-`submit` 异常退出时读取标准错误的最后一行 JSON。`submission` 为 `receipt` 表示存在回执，`not_sent` 表示后台确认本次未发出，`unknown` 表示需要核查。`diagnostics 任务名` 报告 `unrecorded` 仅说明本地未找到记录。用 `inspect` 和 `session` 确认原任务后再决定下一步。暂停会阻止尚未发出的自动换号制作，发出的请求仍可能在云端完成。
+`submit` 异常退出时读取标准错误的最后一行 JSON。`submission` 为 `receipt` 表示存在回执，`not_sent` 表示后台确认本次未发出，`unknown` 表示需要核查。`diagnostics 任务名` 显示查询、下载等操作的失败状态、重试次数和脱敏关联标记。`routing` 记录换号原因和尝试结果，`sent` 只说明发送已返回，收件和成片继续看任务状态。`diagnostics 任务名` 报告 `unrecorded` 仅说明本地未找到记录。用 `inspect` 和 `session` 确认原任务后再决定下一步。暂停会阻止尚未发出的自动换号制作，发出的请求仍可能在云端完成。
 
 核对清单和附件，使用新任务名提交一次。进度写到标准错误流，最后一行标准输出是 JSON 结果。若工作台另开版本，接下来的 inspect、审片、报告和导出都用**返回的 name**，不要一直使用起初的任务名。
 
@@ -114,7 +114,8 @@ node tools/workbench.mjs inspect gesture-a
 | 入口 | 用途 |
 | --- | --- |
 | `agent.cmd inspect gesture-a` | 只看本地版本、状态、报告、是否可恢复等。没有原片时看 message、tracking 和 checked |
-| `agent.cmd session gesture-a` | 对应作品详情「制作会话」。只读本轮双方消息和附件信息，不列其他会话。登录信息、原始链接等会隐藏。找不到本轮编号时不要把它当作明确失败 |
+| `agent.cmd session gesture-a --cached` | 仅查本地会话缓存，不登录或联网。核对原账号、回执、制作编号和素材，返回缓存时间与该轮附件。缓存只能证明当时的记录，不能判断还可下载或据此换号重投 |
+| `agent.cmd session gesture-a` | 对应作品详情「制作会话」。只读本轮双方消息和附件信息，不列其他会话。登录信息、原始链接等会隐藏。找不到本轮编号时不要把它当作明确失败。在线查询遇到网关或连接故障时，如有可核实的缓存会标记 `source: cache` 并提示原因。选择缓存候选后仍需联网取回原文件 |
 | `agent.cmd resume gesture-a` | 对应「续查」。只回原会话核对、等候和下载，不能新发制作 |
 | `agent.cmd recover gesture-a` | 对应「继续制作」。只对最新可恢复失败使用。先查原会话，已有片就取回，否则仅在明确可恢复时换号，以新版本沿用归档发送稿及素材。会触发新的制作，不用于只读检查 |
 

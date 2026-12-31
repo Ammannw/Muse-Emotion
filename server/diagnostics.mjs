@@ -1,6 +1,7 @@
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
-import { VideoError } from './video.mjs'
+import { createHash } from 'node:crypto'
+import { VideoError } from './video-error.mjs'
 import { authExpired, network } from './connection/bridges.mjs'
 
 // 只登记静态操作类别。路径参数、请求内容和错误原文不写入文件。底层错误码保留，
@@ -51,6 +52,7 @@ const reasons = {
   format: ['数据格式异常','请检查数据格式'],
   url: ['地址无效','请检查请求地址'],
   connection: ['连接异常','连接中断'],
+  notFound: ['云端未找到','Muse 未找到对应记录或附件'],
   unknown: ['意外错误']
 }
 function reason(error) {
@@ -71,9 +73,27 @@ function safeField(value, max=80) {
   return /^[A-Za-z0-9_.:-]{1,80}$/.test(text) ? text.slice(0,max) : undefined
 }
 
-function failureMetadata(error, context={}) {
+// 只接收桥接器的定型状态后缀。账户、任务只保留可在不同记录间对照的摘要。
+export function traceRef(value) {
+  if(typeof value==='string' && value)return createHash('sha256').update(value).digest('hex').slice(0,16)
+}
+
+export function diagnosticFields(input){
+  const result={}
+  for(const key of ['taskRef','accountRef','nextAccountRef']){
+    if(typeof input[key]==='string'&&/^[a-f0-9]{16}$/.test(input[key]))result[key]=input[key]
+  }
+  if(typeof input.connected==='boolean')result.connected=input.connected
+  if(Number.isInteger(input.httpStatus)&&input.httpStatus>=100&&input.httpStatus<=599)result.httpStatus=input.httpStatus
+  if(['cache','failed','verifying','sent','unconfirmed','paused','received','stopped'].includes(input.outcome))result.outcome=input.outcome
+  return result
+}
+
+export function failureMetadata(error, context={}) {
   const cause = error instanceof VideoError ? error.cause : error
-  const metadata = {}
+  const httpStatus=cause?.httpStatus??Number(/\(status=(\d{3})\)$/.exec(cause?.message)?.[1])
+  const metadata=diagnosticFields({...context,httpStatus,
+    taskRef:traceRef(context.task),accountRef:traceRef(context.accountId)})
   const code = safeField(cause?.code ?? error?.code)
   const name = safeField(cause?.name ?? error?.name)
   const operation = safeField(context.operation)
@@ -88,6 +108,8 @@ function failureMetadata(error, context={}) {
 }
 
 function expected(error) {
+  if(error?.code==='GATEWAY_ERROR' && (error.httpStatus===404||/\(status=404\)$/.test(error.message)))
+    return 'Muse 网关找不到请求的记录或附件（404）'
   if (error?.code === 'GATEWAY_ERROR') return 'Muse 网关未完成请求，请核对原账号和会话后重试'
   if (error?.code === 'DOWNLOAD_IDLE') return '下载超时，60 秒未收到新数据'
   if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return '操作已取消'
@@ -131,12 +153,13 @@ export function reportFailure(root,scene,error,context={}) {
   const known = expected(cause)
   const tracking=scene==='tracking' && context.operation
   if (known && !tracking && !network.has(cause?.code) && cause?.code!=='GATEWAY_ERROR') return business ? error.message : known
-  const kind = known ? 'connection' : reason(cause)
+  const metadata=failureMetadata(error,context)
+  const kind=metadata.httpStatus===404?'notFound':known?'connection':reason(cause)
   const message = business ? error.message : known ?? messageFor(scene,kind)
   try {
     mkdirSync(root,{recursive:true})
     const file = join(root,current)
-    const line = JSON.stringify({at:new Date().toISOString(),scene,kind,...failureMetadata(error,context)})+'\n'
+    const line = JSON.stringify({at:new Date().toISOString(),scene,kind,...metadata})+'\n'
     if (logSize(file)+Buffer.byteLength(line)>maxBytes) renameSync(file,join(root,previous))
     appendFileSync(file,line,{mode:0o600})
     if(context.operation && error instanceof Error)recorded.set(error,message)
@@ -171,17 +194,18 @@ export function recentFailures(root) {
       for (const line of readFileSync(file,'utf8').split('\n').reverse()) {
         if (!line.trim()) continue
         try {
-          const {at,scene,kind,code,errorName,operation,stage,retryAttempt} = JSON.parse(line)
+          const item=JSON.parse(line)
+          const {at,scene,kind,code,errorName,operation,stage,retryAttempt} = item
           if (typeof at!=='string' || new Date(at).toISOString()!==at ||
             typeof scene!=='string' || !Object.hasOwn(scenes,scene) ||
             typeof kind!=='string' || !Object.hasOwn(reasons,kind)) {
             damaged = true
             continue
           }
-          const row = {at,scene:scenes[scene][0],kind:reasons[kind][0],message:messageFor(scene,kind)}
+          const row = {at,scene:scenes[scene][0],kind:reasons[kind][0],message:messageFor(scene,kind),...diagnosticFields(item)}
           if (safeField(code)) {
             row.code=code
-            if(kind==='connection')row.message=expected({code}) ?? row.message
+            if(kind==='connection'||kind==='notFound')row.message=expected(row) ?? row.message
           }
           if (safeField(errorName)) row.errorName = errorName
           if (safeField(operation)) row.operation = operation
@@ -199,7 +223,7 @@ export function recentFailures(root) {
 
 // 单任务诊断只读本次目录。旧记录没有操作码时仍保留时间和阶段。
 export function taskDiagnostics(dir){
-  const issues=[],warnings=[]
+  const issues=[],warnings=[],routing=[]
   let lines
   try{lines=readFileSync(join(dir,'issues.jsonl'),'utf8').split(/\r?\n/)}
   catch(error){
@@ -212,9 +236,14 @@ export function taskDiagnostics(dir){
       const item=JSON.parse(line)
       if(!safeField(item.stage)||new Date(item.at).toISOString()!==item.at)throw Error('invalid')
       const {at,stage,code,operation,retryAttempt}=item
-      issues.push({at,stage,code:safeField(code),operation:safeField(operation),
+      if(stage==='routing'){
+        if(!['busy','exhausted','auth'].includes(item.reason)||!diagnosticFields(item).outcome)throw Error('invalid routing')
+        routing.push({at,reason:item.reason,...diagnosticFields(item)})
+        continue
+      }
+      issues.push({at,stage,...diagnosticFields(item),code:safeField(code),operation:safeField(operation),
         retryAttempt:Number.isSafeInteger(retryAttempt)?retryAttempt:undefined})
     }catch{warnings.push('第 '+(index+1)+' 行故障记录格式异常')}
   }
-  return {issues,warnings}
+  return {issues,warnings,...(routing.length&&{routing})}
 }

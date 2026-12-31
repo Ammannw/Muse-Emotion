@@ -1,7 +1,7 @@
 import {join,win32} from 'node:path'
 import {existsSync,readFileSync} from 'node:fs'
 import {capturePrompt} from './evidence.mjs'
-import {accountKey, historySince, readTurn, VideoError} from './video.mjs'
+import {accountKey, cachedTurn, historySince, readTurn, VideoError} from './video.mjs'
 import {retryReasonFor} from './creation/outcome.mjs'
 
 // 只投影聊天可见字段。附件链接、完整路径、网页卡片和内部事件不回传到客户端。
@@ -58,12 +58,24 @@ export async function productionSession(fleet,id,state,promptDir) {
       return uncertain('原会话有附件回显，但缺少正文和制作编号，请核对后再处理')
     return uncertain('原会话有其他消息，尚未匹配本次制作编号')
   }
+  return view(turn,state,events)
+}
+
+export function cachedSession(db,id,state){
+  const turn=cachedTurn(db,id,state)
+  const result=view(turn,state)
+  return {...result,source:'cache',cachedAt:turn.cachedAt,
+    warning:['本地缓存，附件需联网取回',result.warning].filter(Boolean).join(' · ')}
+}
+
+function view(turn,state,events){
   const messages=[turn.request,...turn.replies.filter(e=>
     !e.eventName || e.eventName==='message.assistant' || e.eventName==='delta.presentation' || e.isCommentary
   )].map(e=>message(e,state)).filter(e=>e.text || e.files.length)
   // 消息已核实后，即便附件有歧义仍可查看。选择凭证绑定本轮文件，不公开远端地址。
-  const candidates=turn.candidates.map(({key,file})=>({key,...message({files:[file]},state).files[0]}))
+  const candidates=turn.candidates.map(({key,file})=>({key:events?key:'cache:'+key,...message({files:[file]},state).files[0]}))
   if(turn.warning)return {...uncertain(turn.warning),turnMatched:true,messages,candidates}
+  if(!events)return {matched:true,hasVideo:!!turn.file,messages,candidates}
   const retryReason=retryReasonFor(turn,events)
   const next=events.some(e=>e.role==='user' && e.seq>turn.request.seq)
   return {matched:true,hasVideo:!!turn.file,messages,candidates,...(retryReason&&{retryReason}),

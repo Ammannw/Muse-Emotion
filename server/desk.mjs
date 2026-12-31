@@ -1,14 +1,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { accountKey, check, submit, VideoError } from './video.mjs'
-import {productionSession} from './production-session.mjs'
+import {cachedSession,productionSession} from './production-session.mjs'
 import {retryPlan} from './retry-plan.mjs'
 import { detail, register, writeAtomic } from './projects.mjs'
 import { probe } from './encode.mjs'
 import { directory, incident, pending, progress, receipt } from './runs.mjs'
 import { Dispatch, independentEdit } from './connection/policy.mjs'
 import { authExpired as auth, network } from './connection/bridges.mjs'
-import { explanation, reportFailure } from './diagnostics.mjs'
+import { explanation, failureMetadata, reportFailure, traceRef } from './diagnostics.mjs'
 
 export { explanation }
 
@@ -289,12 +289,18 @@ export class Desk {
     })
   }
 
-  record(status, message, retryReason, { recordIncident = true } = {}) {
+  routing(dir,reason,outcome,from,to) {
+    // 此日志可能写在已经发出之后，写入错误不能改变实际投递结果。
+    try { incident(dir,'routing',reason,{outcome,accountRef:traceRef(from),nextAccountRef:traceRef(to)}) }
+    catch(error) { this.issue=explanation(error) }
+  }
+
+  record(status, message, retryReason, { recordIncident = true, details } = {}) {
     const { name, dir } = this.task
     const stage = this.stage
     try {
       if (recordIncident && (message || ['unknown', 'failed', 'exhausted'].includes(status)))
-        incident(dir, stage, message || status)
+        incident(dir, stage, message || status,details)
       progress(dir, status, stage, message, retryReason)
     }
     catch (cause) {
@@ -313,18 +319,21 @@ export class Desk {
     return { name, status, stage, message }
   }
 
-  async lost(e, {dir,stage=this.stage || 'connect',operation=operationFor(stage)}={}) {
+  async lost(e, {dir,name,stage=this.stage || 'connect',operation=operationFor(stage)}={}) {
     const retryAttempt = this.failures
+    operation=e.operation||operation
+    const context={stage,operation,retryAttempt,task:this.task?.name??name,accountId:this.selected?.id,connected:this.connected,outcome:'failed'}
+    const failure=failureMetadata(e,context)
     try {
       if (this.connected && auth(e)) await this.driver.expire?.(this.selected.id)
     } finally { await this.drop() }
-    this.issue = reportFailure(this.root,this.task ? 'tracking' : 'connection',e,{stage,operation,retryAttempt})
+    this.issue = reportFailure(this.root,this.task ? 'tracking' : 'connection',e,context)
     const problem = operation==='gateway.ping' && network.has(e.code) ? '心跳检查中断' :
       network.has(e.code)||auth(e) ? interruptionMessage(stage,e?.code) : this.issue
     if (!network.has(e.code)) {
       this.phase = 'error'
       if (this.task) {
-        try { incident(this.task.dir,stage,problem,{code:e?.code,operation,retryAttempt}) }
+        try { incident(this.task.dir,stage,problem,failure) }
         catch(error){ this.issue+=' · '+explanation(error) }
         return this.record('paused', this.issue, undefined, {recordIncident:false})
       }
@@ -334,7 +343,7 @@ export class Desk {
     this.retryAt = Date.now() + Math.min(30_000, this.retry * 2 ** this.failures++)
     if (this.task) {
       this.stage=stage
-      try { incident(this.task.dir,stage,problem,{code:e?.code,operation,retryAttempt}) }
+      try { incident(this.task.dir,stage,problem,failure) }
       catch(error){
         this.phase='error'
         this.issue=explanation(error)
@@ -343,15 +352,15 @@ export class Desk {
       this.issue=problem
       return this.record(this.task.last || 'unconfirmed', problem+'，正在重连原会话', undefined, {recordIncident:false})
     }
-    incident(dir || this.root, stage, problem, {code:e?.code,operation,retryAttempt})
+    incident(dir || this.root, stage, problem, failure)
   }
 
-  async complete(status,message,retryReason) {
+  async complete(status,message,retryReason,details) {
     if (!pending.has(status)) {
       try { await this.dispatch.finishVideo(this.task,this.selected.id) }
       catch(e) { message=[message,'额度记录保存失败，'+explanation(e)].filter(Boolean).join(' ') }
     }
-    return this.record(status,message,retryReason)
+    return this.record(status,message,retryReason,{details})
   }
 
   async inspect() {
@@ -383,7 +392,10 @@ export class Desk {
       }
       if (e instanceof VideoError) {
         const downloading=this.stage==='download'
-        const result=await this.complete('review',e.message)
+        const context={task:this.task.name,accountId:this.selected.id,connected:this.connected,
+          stage:this.stage,operation:operationFor(this.stage),retryAttempt:this.failures,outcome:'failed'}
+        const message=e.cause?reportFailure(this.root,'tracking',e,context):e.message
+        const result=await this.complete('review',message,undefined,failureMetadata(e,context))
         if(downloading)await this.release()
         return result
       }
@@ -410,6 +422,7 @@ export class Desk {
     // 自动制作只对明确可恢复的失败做第二次读取。晚到的 MP4、后续消息和暂停均优先。
     if(delivery && retry && !(retry==='busy' && delivery.busy) && !this.closing) {
       if(!verifying) {
+        this.routing(dir,retry,'verifying',this.selected.id)
         this.task.verifying=retry
         this.task.last='verifying'
         return this.record('verifying','正在核查原会话，确认是否有迟到的原片',undefined,{recordIncident:false})
@@ -417,6 +430,7 @@ export class Desk {
       if(verifying===retry){
         const old=this.selected.id
         this.switching={name,root:delivery.root,dir,delivery}
+        let outcome='failed'
         try{
           await this.complete(result.status,reason,retry)
           if(delivery.paused||this.closing)return {name,status:'paused'}
@@ -424,16 +438,23 @@ export class Desk {
           if(retry==='busy')delivery.busy=true
           const next=await retryPlan(this.root,name)
           next.plan.replaces=name
-          return await this.sendAttempt(next.name,next.plan,delivery)
+          const nextResult=await this.sendAttempt(next.name,next.plan,delivery)
+          outcome=this.task?.automatic?'sent':nextResult.status==='paused'?'paused':'unconfirmed'
+          return nextResult
         }catch(error){
           if(this.task)throw error
           if(delivery.paused)return {name,status:'paused'}
           const message=(reason||'本次未取到原片')+' · '+explanation(error)
           progress(dir,result.status,'generate',message,retry)
           return {name,status:result.status,message}
-        }finally{this.switching=undefined}
+        }finally{
+          this.routing(dir,retry,delivery.paused&&outcome==='failed'?'paused':outcome,old,
+            this.selected?.id!==old?this.selected?.id:undefined)
+          this.switching=undefined
+        }
       }
     }
+    if(verifying)this.routing(dir,verifying,result.status==='downloaded'?'received':'stopped',this.selected.id)
     this.task.verifying=undefined
     if(delivery?.busy && retry==='busy')reason='不同账号均报告服务繁忙，已保留制作记录，可稍后继续'
     const outcome = await this.complete(result.status,result.evidenceWarning || reason,retry ?? false)
@@ -463,8 +484,9 @@ export class Desk {
       if (plan.accountKey) this.verifySelection(plan.alias,plan.accountKey)
       try { await this.choose(plan.alias,routing?.exclude,true,plan.accountKey,plan.freeOnly) }
       catch (e) {
-        if (network.has(e.code)) await this.lost(e,{dir})
-        else incident(dir,'connect',explanation(e),{code:e.code,operation:'gateway.connect'})
+        if (network.has(e.code)) await this.lost(e,{dir,name})
+        else incident(dir,'connect',explanation(e),failureMetadata(e,{task:name,accountId:this.selected?.id,
+          operation:'gateway.connect',connected:this.connected,retryAttempt:this.failures,outcome:'failed'}))
         throw e
       }
       if(delivery?.paused||this.closing)return {name:plan.replaces||name,status:'paused'}
@@ -480,21 +502,31 @@ export class Desk {
       } catch (e) {
         if (!existsSync(join(dir, 'receipt.json'))) {
           if(delivery?.paused)return {name:plan.replaces||name,status:'paused'}
-          if (!network.has(e.code)) incident(dir,'submit',explanation(e),{code:e.code,operation:'chat.send'})
+          if (!network.has(e.code)) incident(dir,'submit',explanation(e),failureMetadata(e,{task:name,accountId:this.selected.id,
+            operation:e.operation||'session.start',connected:this.connected,retryAttempt:this.failures,outcome:'failed'}))
           // 创建会话时登录失效，尚未写入发送回执，重选账号仍属于原版本。
           if (delivery && auth(e)) {
-            delivery.exclude.add(this.selected.id)
+            const old=this.selected.id
+            delivery.exclude.add(old)
             await this.lost(e)
-            return await this.sendAttempt(name,plan,delivery,routing)
+            let outcome='failed'
+            try{
+              const next=await this.sendAttempt(name,plan,delivery,routing)
+              outcome=this.task?.automatic?'sent':next.status==='paused'?'paused':'unconfirmed'
+              return next
+            }finally{this.routing(dir,'auth',outcome,old,this.selected?.id!==old?this.selected?.id:undefined)}
           }
-          if (network.has(e.code) || auth(e)) await this.lost(e,{dir})
+          if (network.has(e.code) || auth(e)) await this.lost(e,{dir,name})
           throw e
         }
         data = receipt(dir)
         if (data.accountKey !== accountKey(this.selected.id)) throw new VideoError('回执账号不符')
         this.task = { name, dir, data, delivery }
         if (network.has(e.code) || auth(e)) return this.lost(e)
-        return this.record('unconfirmed', '提交结果待核对，正在查询原会话')
+        const context={task:name,accountId:this.selected.id,stage:'submit',operation:'chat.send',
+          connected:this.connected,retryAttempt:this.failures,outcome:'unconfirmed'}
+        if(e.code)reportFailure(this.root,'tracking',e,context)
+        return this.record('unconfirmed', '提交结果待核对，正在查询原会话',undefined,{details:failureMetadata(e,context)})
       }
       this.task = { name, dir, data, delivery, automatic: !plan.alias }
       this.stage = 'confirm'
@@ -517,8 +549,26 @@ export class Desk {
       const account=resolveAccount(this.driver.accounts(),data)
       if(this.task && this.selected?.id!==account.id)throw new VideoError('账号与任务不匹配')
       this.touch()
-      await this.select(account)
-      return productionSession(this.driver.fleet,account.id,data,promptOnly?dir:undefined)
+      let operation='gateway.connect'
+      try{
+        await this.select(account)
+        operation='chat.history'
+        return await productionSession(this.driver.fleet,account.id,data,promptOnly?dir:undefined)
+      }catch(error){
+        if(error instanceof VideoError)throw error
+        let cached,warning
+        if(!promptOnly && (network.has(error.code)||auth(error)||error.code==='GATEWAY_ERROR')){
+          try{cached=cachedSession(this.driver.fleet?.db,account.id,data)}
+          catch(cacheError){warning=explanation(cacheError)}
+        }
+        const context={task:name,accountId:account.id,connected:this.connected,operation,
+          stage:operation==='chat.history'?'check':'connect',retryAttempt:0,outcome:cached?'cache':'failed'}
+        const message=reportFailure(this.root,'tracking',error,context)
+        incident(dir,context.stage,message,failureMetadata(error,context))
+        if(cached)return {...cached,warning:message+' · '+cached.warning}
+        if(warning)throw new VideoError(message+' · '+warning)
+        throw error
+      }
     })
   }
 
@@ -573,6 +623,7 @@ export class Desk {
     const target=this.task?.name===name?this.task:this.switching?.name===name?this.switching:null
     if(target){
       target.pauseRequested=true
+      if(target.verifying&&!target.delivery?.paused)this.routing(target.dir,target.verifying,'paused',this.selected?.id)
       if(target.delivery)target.delivery.paused=true
       if(this.stage==='download')target.stop?.abort()
     }

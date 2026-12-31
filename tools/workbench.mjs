@@ -1,4 +1,4 @@
-import { enterWorkspace } from '../server/paths.mjs'
+import { accountDir,enterWorkspace } from '../server/paths.mjs'
 import { existsSync,readFileSync,openAsBlob,mkdtempDisposableSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename,extname,join,resolve } from 'node:path'
@@ -7,7 +7,7 @@ import {mentions,materialRole} from '../web/creation/materials.js'
 import { context,convertMotion,prepare,inputOf,roles } from '../server/guide.mjs'
 import { annotate, detail } from '../server/projects.mjs'
 import { review } from '../server/frames.mjs'
-import { directory,jobs,stageForm } from '../server/runs.mjs'
+import { directory,jobs,stageForm,receipt } from '../server/runs.mjs'
 import { explanation } from '../server/desk.mjs'
 import { VideoError } from '../server/video.mjs'
 
@@ -25,7 +25,7 @@ function usage({alias,quota:q,needsLogin,busy,signingIn},live=false) {
 const commands={
   help:'',env:'[install | use 目录 | auto]',context:'[任务名]',status:'',diagnostics:'[任务名]',
   accounts:'',quota:'账号别名',drafts:'',draft:'草稿ID',discussion:'讨论名 [check | send 文字清单.json]',
-  plan:'制作清单.json',submit:'新任务名 制作清单.json',inspect:'任务名',session:'任务名',retrieve:'任务名 候选附件key',evidence:'任务名',
+  plan:'制作清单.json',submit:'新任务名 制作清单.json',inspect:'任务名',session:'任务名 [--cached]',retrieve:'任务名 候选附件key',evidence:'任务名',
   pause:'任务名',resume:'任务名',recover:'任务名',motion:'输入.gif 输出.mp4',import:'本地视频',
   clip:'任务名',preview:'任务名 [剪辑.json]',review:'任务名',report:'任务名 报告文件',
   feedback:'任务名 文字 [范围] [秒数]',export:'任务名 [剪辑.json]',adopt:'任务名 导出序号'
@@ -191,6 +191,23 @@ async function main() {
       })
     }
     case 'session': {
+      if(arg==='--cached'){
+        const data=receipt(dir)
+        const {DatabaseSync}=await import('node:sqlite')
+        const {accountKey}=await import('../server/video.mjs')
+        const {cachedSession}=await import('../server/production-session.mjs')
+        const {local}=await import('../server/video-error.mjs')
+        return local('无法读取本地会话缓存',()=>{
+          const db=new DatabaseSync(join(accountDir,'fleet.db'),{readOnly:true})
+          try{
+            const rows=db.prepare('SELECT accountId FROM protocol_chat_cache WHERE sessionId=?').all(data.sessionId)
+            const owner=rows.find(r=>accountKey(r.accountId)===data.accountKey)
+            if(!owner)throw new VideoError('本机没有匹配原账号的会话缓存')
+            return cachedSession({one:(sql,...values)=>db.prepare(sql).get(...values)},owner.accountId,data)
+          }finally{db.close()}
+        })
+      }
+      if(arg)throw new VideoError('仅查看本机记录请用 session 任务名 --cached')
       const state=await serverState()
       return withWorkbench(state,()=>request('/api/production-session',{name}))
     }

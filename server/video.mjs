@@ -132,8 +132,29 @@ export function readTurn(events, state) {
   return {request,replies,candidates,warning,file:warning?undefined:candidates[0]?.file}
 }
 
+// 缓存只供显式查看或指定附件取回。自动回查始终走在线历史。
+export function cachedTurn(db,id,state){
+  if(!id||state.accountKey!==accountKey(id)||typeof state.sessionId!=='string'||!state.sessionId||
+     typeof state.marker!=='string'||!state.marker.trim()||
+     !Number.isInteger(state.baseline)||!Array.isArray(state.inputs))
+    throw new VideoError('无法从回执核对本地缓存')
+  if(!db)throw new VideoError('当前没有可读取的本地会话缓存')
+  const row=local('无法读取本地会话缓存',()=>db.one(
+    'SELECT eventsJson,updatedAt FROM protocol_chat_cache WHERE accountId=? AND sessionId=?',id,state.sessionId))
+  if(!row)throw new VideoError('本机没有该任务的会话缓存')
+  const events=local('本地会话缓存损坏',()=>JSON.parse(row.eventsJson)?.events)
+  if(!Array.isArray(events)||events.some(e=>!Number.isSafeInteger(e?.seq))||!Number.isFinite(Date.parse(row.updatedAt)))
+    throw new VideoError('本地会话缓存不完整')
+  const turn=readTurn(events.sort((a,b)=>a.seq-b.seq),state)
+  if(!turn)throw new VideoError('缓存未匹配本次制作编号')
+  return {...turn,cachedAt:new Date(row.updatedAt).toISOString()}
+}
+
 export function matchTurn(events,state,candidate){
-  const turn=readTurn(events,state)
+  return selectAttachment(readTurn(events,state),candidate)
+}
+
+function selectAttachment(turn,candidate){
   if(candidate!==undefined){
     const choice=turn?.candidates.find(c=>c.key===candidate)
     if(!choice)throw new VideoError('候选附件已变化，请刷新制作会话后再选择')
@@ -148,8 +169,10 @@ export async function check(fleet, id, state, dir, stage = () => {}, transfer) {
     throw new VideoError('当前账号与发包回执不符')
   if (!state.sessionId || !state.marker || !Number.isInteger(state.baseline))
     throw new VideoError('回执缺少会话或制作编号，不能确认本轮结果')
-  const { events } = await historySince(fleet, id, state.sessionId, state.baseline, 100)
-  const turn = matchTurn(events, state, transfer?.candidate)
+  const choice=transfer?.candidate
+  const cached=typeof choice==='string' && choice.startsWith('cache:')
+  const {events}=cached?{}:await historySince(fleet,id,state.sessionId,state.baseline,100)
+  const turn=cached?selectAttachment(cachedTurn(fleet.db,id,state),choice.slice(6)):matchTurn(events,state,choice)
   if (!turn) return { status: 'unconfirmed' }
   const { replies, file } = turn
   if (!file) {

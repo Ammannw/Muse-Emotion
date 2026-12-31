@@ -54,8 +54,14 @@ export class AccountBridges {
       try { return await pool.call(url, method, params, timeoutMs) }
       finally { await pool.closeAll() }
     }
-    if (method !== 'account.verify')
-      return this.current(params.accountId).pool.call(url, method, params, timeoutMs)
+    if (method !== 'account.verify') {
+      try { return await this.current(params.accountId).pool.call(url, method, params, timeoutMs) }
+      catch(error){
+        if(error instanceof Error && ['chat.history','chat.send','session.start','sessions.list'].includes(method))
+          error.operation=method
+        throw error
+      }
+    }
 
     // 校验使用一次性进程，不占用制作连接。原身份比对在写入登录资料之前完成。
     const signal = loginSignal.getStore()

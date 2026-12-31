@@ -156,6 +156,8 @@ test('核查繁忙、换号预热和创建会话时暂停，旧版保留且不�
     assert.equal(desk.state().active,null)
     assert.equal(detail(root,'old').project.versions.length,1)
     assert.equal(jobs(root)[0].status,'paused')
+    const {taskDiagnostics}=await import('../server/diagnostics.mjs')
+    assert.equal(taskDiagnostics(join(root,'old')).routing.at(-1).outcome,'paused')
   }
 })
 test('核查进度不计故障，原版服务繁忙只计一次',async t=>{
@@ -182,4 +184,98 @@ test('回执无法落盘不占用作品版本，修复目录后可用原任务�
   await desk.send('original',plan)
   assert.equal(sends.length,1)
   assert.equal(detail(root,'original').version.number,'V01')
+})
+
+test('旧会话 404 显示原账号缓存，明选后可取片，原始报文不写入日志',async t=>{
+  const {desk,root,plan,driver,sends,reply,sessions}=setup(t)
+  const {taskDiagnostics,recentFailures}=await import('../server/diagnostics.mjs')
+  await desk.send('old',plan)
+  reply('服务繁忙',[{name:'film.mp4',path:'sandbox://workspace/film.mp4',mime:'video/mp4',byteLen:12}])
+  await desk.pause('old')
+  const cached={eventsJson:JSON.stringify({events:sessions[0],hasMore:false}),updatedAt:'2026-04-01T00:00:00.000Z'}
+  driver.fleet.db={one(sql,id,key){
+    assert.match(sql,/protocol_chat_cache/)
+    assert.equal(id,'0')
+    assert.equal(key,'s0')
+    return cached
+  }}
+  let reads=0
+  driver.fleet.protocolChatHistory=async()=>{reads++;throw Object.assign(Error('private-response (status=404)'),{code:'GATEWAY_ERROR'})}
+  const view=await desk.session('old')
+  assert.equal(view.source,'cache')
+  assert.equal(view.cachedAt,cached.updatedAt)
+  assert.equal(view.retryReason,undefined)
+  assert.match(view.warning,/缓存/)
+  assert.match(view.candidates[0].key,/^cache:/)
+  const incident=taskDiagnostics(join(root,'old')).issues.at(-1)
+  assert.equal(incident.operation,'chat.history')
+  assert.equal(incident.httpStatus,404)
+  assert.equal(incident.outcome,'cache')
+  assert.equal(incident.connected,true)
+  assert.ok(incident.accountRef)
+  assert.equal(recentFailures(root)[0].httpStatus,404)
+  assert.equal(recentFailures(root)[0].taskRef,incident.taskRef)
+  for(const path of ['diagnostics.jsonl','old/issues.jsonl']){
+    assert.doesNotMatch(readFileSync(join(root,path),'utf8'),/private-response|演示|sandbox|MV-|film\.mp4/)
+  }
+  assert.equal((await desk.retrieve('old',view.candidates[0].key)).status,'downloaded')
+  assert.equal(reads,1)
+  assert.deepEqual(sends,['0'])
+})
+
+test('自动重查绝不根据旧缓存重发，历史缺失时留存原任务',async t=>{
+  const {desk,root,plan,driver,sends,reply,sessions}=setup(t)
+  await desk.send('old',plan)
+  reply('服务繁忙')
+  await desk.tick('poll')
+  driver.fleet.db={one:()=>({eventsJson:JSON.stringify({events:sessions[0]}),updatedAt:new Date().toISOString()})}
+  driver.fleet.protocolChatHistory=async()=>{throw Object.assign(Error('上游 (status=404)'),{code:'GATEWAY_ERROR'})}
+  const result=await desk.tick('poll')
+  assert.equal(result.status,'paused')
+  assert.deepEqual(sends,['0'])
+  const {taskDiagnostics}=await import('../server/diagnostics.mjs')
+  assert.equal(taskDiagnostics(join(root,'old')).issues.at(-1).httpStatus,404)
+})
+
+test('自动换号记录原因和发出结果，过程不增加账号故障',async t=>{
+  const {desk,root,plan,reply}=setup(t)
+  const {taskDiagnostics}=await import('../server/diagnostics.mjs')
+  const {diagnostics}=await import('../server/import.mjs')
+  await desk.send('first',plan)
+  reply('服务繁忙')
+  await desk.tick('poll')
+  await desk.tick('poll')
+  const {routing}=taskDiagnostics(join(root,'first'))
+  assert.deepEqual(routing.map(r=>r.outcome),['verifying','sent'])
+  assert.equal(routing[1].reason,'busy')
+  assert.notEqual(routing[1].accountRef,routing[1].nextAccountRef)
+  assert.equal(diagnostics(root).find(g=>g.alias==='演示0').generate,1)
+  assert.doesNotMatch(JSON.stringify(routing),/演示|MV-|hello/)
+})
+
+test('缓存选项变化时不下载，旧附件失效区分历史与媒体，连接状态不被写成断网',async t=>{
+  const {root,desk,plan,driver,sends,sessions,reply}=setup(t)
+  const {taskDiagnostics,recentFailures}=await import('../server/diagnostics.mjs')
+  await desk.send('old',plan)
+  reply('已附回',[{name:'a.mp4',path:'sandbox://workspace/a.mp4',mime:'video/mp4',byteLen:12}])
+  await desk.pause('old')
+  const cached=()=>({eventsJson:JSON.stringify({events:sessions[0]}),updatedAt:new Date().toISOString()})
+  driver.fleet.db={one:cached}
+  driver.fleet.protocolChatHistory=async()=>{throw Object.assign(Error('gateway (status=404)'),{code:'GATEWAY_ERROR'})}
+  let transfers=0
+  driver.fleet.videoRequest=async()=>{transfers++;return {status:404,end:true}}
+  const key=(await desk.session('old')).candidates[0].key
+  sessions[0].at(-1).files[0].path='sandbox://workspace/b.mp4'
+  assert.match((await desk.retrieve('old',key)).message,/已变化/)
+  assert.equal(transfers,0)
+  const result=await desk.retrieve('old',(await desk.session('old')).candidates[0].key)
+  assert.equal(result.status,'review')
+  assert.match(result.message,/404/)
+  assert.equal(transfers,1)
+  const issue=taskDiagnostics(join(root,'old')).issues.at(-1)
+  assert.equal(issue.operation,'video.download')
+  assert.equal(issue.httpStatus,404)
+  assert.equal(issue.outcome,'failed')
+  assert.match(recentFailures(root)[0].kind,/未找到/)
+  assert.deepEqual(sends,['0'])
 })

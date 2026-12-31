@@ -69,8 +69,9 @@ export function sessionViewer({api,node,action,received}) {
       status.className=''
       status.textContent='正在读取原会话…'
       try{
-        const {messages,warning,matched,hasVideo,candidates=[]}=await api('production-session',{name:v.name})
+        const {messages,warning,matched,hasVideo,candidates=[],source,cachedAt}=await api('production-session',{name:v.name})
         if(!dialog.open)return
+        sub.textContent=[project.title,v.number,v.alias,source==='cache'&&'本地缓存 '+new Date(cachedAt).toLocaleString()].filter(Boolean).join(' · ')
         const expanded=content.querySelector('details')?.open
         content.replaceChildren(...messages.map(message))
         if(expanded&&content.querySelector('details'))content.querySelector('details').open=true

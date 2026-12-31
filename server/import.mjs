@@ -75,6 +75,7 @@ export function diagnostics(root,warnings=[]) {
         warnings.push({path:rel(root,path),line:i+1,message:'诊断记录格式有误'})
         continue
       }
+      if(stage==='routing')continue
       const key=stage==='connect'?'connection':stage==='confirm'?'check':stage
       const g=group||stats('未关联账号')
       if(['connection','submit','check','generate','download'].includes(key))g[key]++

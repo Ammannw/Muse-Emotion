@@ -338,3 +338,32 @@ test('Agent 单任务诊断、指定候选和发送结果能独立核对',async 
   writeFileSync(join(root,'prompt.txt'),'点头')
   await assert.rejects(cli('submit','other','plan.json'),e=>JSON.parse(e.stderr.trim().split('\n').at(-1)).submission==='receipt')
 })
+
+test('Agent 离线读缓存只认回执账号和制作轮次，不联网也不写任务',async t=>{
+  const {root,accounts,run}=isolatedCli(t)
+  const {mkdirSync,readdirSync}=await import('node:fs')
+  const {accountKey}=await import('../server/video.mjs')
+  const dir=join(root,'runs','old')
+  mkdirSync(dir,{recursive:true})
+  mkdirSync(accounts)
+  const state={accountKey:accountKey('slot'),sessionId:'private-id',marker:'MV-here',baseline:0,inputs:[]}
+  writeFileSync(join(dir,'receipt.json'),JSON.stringify(state))
+  const setup="process.chdir=()=>{};globalThis.fetch=async()=>{throw Error('unexpected network')}"
+  using db=new DatabaseSync(join(accounts,'fleet.db'))
+  db.exec('CREATE TABLE protocol_chat_cache(accountId TEXT,sessionId TEXT,eventsJson TEXT,updatedAt TEXT)')
+  const add=(id,events)=>db.prepare('INSERT INTO protocol_chat_cache VALUES(?,?,?,?)').run(
+    id,state.sessionId,JSON.stringify({events}),new Date().toISOString())
+  const user={role:'user',text:state.marker,seq:1,files:[]}
+  const final={role:'assistant',seq:2,isFinalReply:true,text:'制作状态：服务繁忙',files:[]}
+  add('foreign',[user,{...final,text:'outside'}])
+  const read=()=>run('workbench.mjs',['session','old','--cached'],setup)
+  await assert.rejects(read(),e=>/缓存/.test(e.stderr))
+  add('slot',[user,final,{...user,text:'另一次请求',seq:3},{...final,text:'outside',seq:4}])
+  const {stdout}=await read()
+  assert.equal(JSON.parse(stdout).source,'cache')
+  assert.match(stdout,/服务繁忙/)
+  assert.doesNotMatch(stdout,/retryReason|outside|private-id|MV-here/)
+  assert.deepEqual(readdirSync(dir),['receipt.json'])
+  db.exec("UPDATE protocol_chat_cache SET eventsJson='broken' WHERE accountId='slot'")
+  await assert.rejects(read(),e=>/缓存/.test(e.stderr)&&!/private-id/.test(e.stderr))
+})

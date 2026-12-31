@@ -67,7 +67,10 @@ function parseReply(reply, offset, size) {
        (length!=null && length!==total-start))throw invalid()
   }else if(reply.status===200){
     total=length??size
-  }else throw new VideoError('原附件暂时无法读取，请核对制作会话')
+  }else {
+    const cause=Object.assign(Error('media request failed'),{code:'GATEWAY_ERROR',httpStatus:reply.status})
+    throw new VideoError(reply.status===404?'Muse 已找不到该附件（404），已保留会话记录':'原附件暂时无法读取，请核对制作会话',{cause})
+  }
   if(total!=null && (!Number.isSafeInteger(total)||total<8 || (size!=null&&total!==size)))throw invalid()
   // 不存原链接和响应头。没有可靠的版本信息时不能安全拼接。
   const strong=reply.etag && !/^W\//i.test(reply.etag)

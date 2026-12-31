@@ -1,3 +1,4 @@
+import {diagnosticFields} from './diagnostics.mjs'
 import {rm} from 'node:fs/promises'
 import {writeUpload} from './ingest.mjs'
 import { rmdirSync,appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -48,7 +49,7 @@ function watcherAlive(pid, active) {
 // 记录故障阶段及可公开的说明。错误码和重试次数用于排障，禁止写入上游原文、
 // 会话标识、账号资料或本机路径。
 export function incident(dir, stage, reason, details={}) {
-  const item = { at: new Date().toISOString(), stage, reason }
+  const item = { at: new Date().toISOString(), stage, reason, ...diagnosticFields(details) }
   for (const key of ['code','operation']) {
     const value = details[key]
     if (typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(value)) item[key] = value

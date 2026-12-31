@@ -51,6 +51,10 @@ try{
     }
     if(pathname==='/api/production-session'){
       assert.equal(req.postDataJSON().name,'first')
+      if(choose==='cache')return reply({matched:true,hasVideo:true,source:'cache',cachedAt:'2026-12-30T08:12:00Z',
+        warning:'Muse 网关找不到请求的记录或附件（404） · 本地缓存，附件需联网取回',
+        candidates:[{name:'原片.mp4',key:'cache:one',byteLen:7800374}],
+        messages:[{role:'assistant',text:'已附回原片'}]})
       if(choose)return reply({matched:false,warning:'有多个候选视频，请核对后选择',candidates:[
         {name:'镜头一.mp4',key:'one',byteLen:2000000},{name:'镜头二.mp4',key:'two',byteLen:2400000}],
         messages:[{role:'assistant',text:'两条均已附回'}]})
@@ -135,6 +139,14 @@ try{
   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='续查'&&!b.disabled))
   assert.ok(await btn('续查').isEnabled())
   await shot('parallel-resume')
+  choose='cache'
+  await btn('制作会话').click()
+  await session.locator('.session-meta').filter({hasText:'本地缓存'}).waitFor()
+  await session.getByRole('button',{name:/取回 1/}).waitFor()
+  assert.match(await session.innerText(),/附件需联网取回/)
+  await shot('session-cache')
+  await page.keyboard.press('Escape')
+  await session.waitFor({state:'detached'})
   choose=true
   await btn('制作会话').click()
   await session.getByText('两条均已附回').waitFor()
