@@ -105,6 +105,35 @@ function progress() {
   }
 }
 
+export function readPlan(manifest,action){
+  if (!manifest) throw new VideoError('新任务需要制作清单')
+  const plan = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/,''))
+  if (action==='submit' && plan.alias===undefined)plan.alias=''
+  if (typeof plan.alias!=='string'||(!plan.alias.trim() && action!=='submit'))throw new VideoError('外部提交须指定账号别名')
+  plan.alias=plan.alias.trim()
+  if (Object.hasOwn(plan,'singleAttempt') && typeof plan.singleAttempt!=='boolean')throw new VideoError('singleAttempt 必须为 true 或 false')
+  if (Object.hasOwn(plan,'freeOnly') && typeof plan.freeOnly!=='boolean') throw new VideoError('freeOnly 必须为 true 或 false')
+  plan.mode='agent'
+  plan.rule=process.env.MUSE_VIDEO_RULE
+  return plan
+}
+
+export async function agentForm(name,plan){
+  const form = new FormData()
+  form.set('name', name)
+  form.set('alias', plan.alias || '')
+  form.set('mode','agent')
+  for (const key of ['request','character','parent']) if (plan[key]) form.set(key,plan[key])
+  if (plan.fork) form.set('fork','1')
+  form.set('title', plan.title || name)
+  form.set('prompt', readFileSync(plan.prompt, 'utf8'))
+  for (const f of plan.inputs) {
+    form.append('files', await openAsBlob(f.path, { type: f.mime }), f.name)
+    form.append('roles', f.role || '')
+  }
+  return form
+}
+
 async function remote(action, dir, plan) {
   let name = basename(dir)
   const track=!['fetch','send'].includes(action)
@@ -112,18 +141,7 @@ async function remote(action, dir, plan) {
   if (track) console.error(plan?'正在提交制作请求':action==='recover'?'正在核查原会话，确认后继续制作':'正在续查原会话')
   if (!plan) result = await request('/api/control', { action: action==='recover'?'recover':'resume', name, background:track })
   else {
-    const form = new FormData()
-    form.set('name', name)
-    form.set('alias', plan.alias || '')
-    form.set('mode','agent')
-    for (const key of ['request','character','parent']) if (plan[key]) form.set(key,plan[key])
-    if (plan.fork) form.set('fork','1')
-    form.set('title', plan.title || name)
-    form.set('prompt', readFileSync(plan.prompt, 'utf8'))
-    for (const f of plan.inputs) {
-      form.append('files', await openAsBlob(f.path, { type: f.mime }), f.name)
-      form.append('roles', f.role || '')
-    }
+    const form=await agentForm(name,plan)
     // 独立入口让旧版服务拒绝此请求，避免忽略限制后按普通任务发出。
     const route = action==='submit' && !plan.singleAttempt ? '/api/jobs/deliver' :
       action==='submit'||plan.freeOnly===true ? '/api/jobs/free' : '/api/jobs'
@@ -182,15 +200,7 @@ export async function run(action, folder, manifest) {
   if (['send','submit'].includes(action) && sent) throw new VideoError('已有回执，只能用 fetch 或 run 续查')
   let plan
   if (action !== 'fetch' && !sent) {
-    if (!manifest) throw new VideoError('新任务需要制作清单')
-    plan = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/,''))
-    if (action==='submit' && plan.alias===undefined)plan.alias=''
-    if (typeof plan.alias!=='string'||(!plan.alias.trim() && action!=='submit'))throw new VideoError('外部提交须指定账号别名')
-    plan.alias=plan.alias.trim()
-    if (Object.hasOwn(plan,'singleAttempt') && typeof plan.singleAttempt!=='boolean')throw new VideoError('singleAttempt 必须为 true 或 false')
-    if (Object.hasOwn(plan,'freeOnly') && typeof plan.freeOnly!=='boolean') throw new VideoError('freeOnly 必须为 true 或 false')
-    plan.mode='agent'
-    plan.rule=process.env.MUSE_VIDEO_RULE
+    plan=readPlan(manifest,action)
   }
   const result = await withWorkbench(service,()=>remote(action,dir,plan))
   if (!result) throw new VideoError('未找到任务，请核对本地回执')
