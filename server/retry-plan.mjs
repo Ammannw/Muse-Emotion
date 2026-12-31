@@ -42,7 +42,7 @@ export async function retryPlan(root,name) {
     if (sent.size!==size) throw new VideoError('归档素材大小已变化，请核对原版本')
     return {name,mime,role,path:file}
   })
-  const warning=await validateReferenceVideos(inputs,undefined,readFileSync(prompt,'utf8'))
+  const warning=await validateReferenceVideos(inputs)
   const task=randomUUID()
   if (existsSync(directory(root,task))) throw new VideoError('新任务名已使用，请重新核对任务')
   const {mode,rule,request,creative}=version

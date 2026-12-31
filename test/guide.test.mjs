@@ -114,21 +114,23 @@ test('动作参考以视频时间轴折算，不按源帧数拦截，也不误�
     execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','color=size=32x32:rate='+fps,
       '-frames:v',String(count),'-c:v','libx264','-preset','ultrafast',file],{windowsHide:true})
     const form=new FormData()
-    form.set('mode',mode);form.set('roles',role);form.set('prompt','按动作换人')
+    form.set('mode',mode);form.set('roles',role);form.set('prompt','生成约 2.93 秒，按动作换人')
     form.append('files',new Blob([readFileSync(file)],{type:'video/mp4'}),'ref.mp4')
     const root=join(tmp.path,'runs')
     return prepare(root,form,(await stageForm(root,form)).plan)
   }
   await assert.rejects(check(30,112,'动作参考','agent'),/3\.73.*89 帧/)
   await assert.rejects(check(60,120,'动作参考','direct'),/48 帧/)
-  await check(15,75,'动作参考','direct')
-  await check(24,96,'动作参考','agent')
+  for(const plan of [await check(15,75,'动作参考','direct'),await check(24,96,'动作参考','agent')]){
+    assert.equal(plan.warning,undefined)
+    assert.match(readFileSync(plan.prompt,'utf8'),/生成约 2\.93 秒/)
+  }
   await check(30,88,'场景参考','direct')
 })
 
-test('轻量版缺少探测组件时提示手动核验，外部稿中的短输出要求也明确提示',async()=>{
+test('轻量版缺少探测组件时只提示核验实际动作素材',async()=>{
   const tools={locate:async()=>null}
-  const result=await validateReferenceVideos([{mime:'video/mp4',role:'原片动作和场景'}],tools,'生成约 2.93 秒、1:1 视频')
-  assert.match(result,/2\.93.*缺少媒体工具.*96 帧/)
+  const result=await validateReferenceVideos([{mime:'video/mp4',role:'原片动作和场景'}],tools)
+  assert.match(result,/缺少媒体工具.*96 帧/)
   assert.equal(await validateReferenceVideos([{mime:'video/mp4',role:'场景参考'}],tools),undefined)
 })

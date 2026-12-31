@@ -105,13 +105,11 @@ async function motion(file,folder) {
 }
 
 // 编辑工具按 24 fps 折算视频时长。音轨长度、源帧率和文件名均不能代替视频时间轴。
-export async function validateReferenceVideos(files,tools=mediaTools,script='') {
+export async function validateReferenceVideos(files,tools=mediaTools) {
   const motion=files.filter(f=>f.mime?.startsWith('video/') && (!f.role || /动作|运动|节拍|motion/i.test(f.role)))
   if(!motion.length)return
-  const output=/(?:(?:生成|输出|制作)(?:一条|一个|时长为|时长)?|(?:^|\n)\s*时长)\s*[：:]?\s*约?\s*(\d+(?:\.\d+)?)\s*秒/.exec(script)
-  const outputNote=output && Number(output[1])<4 ? '稿件要求输出 '+output[1]+' 秒，请核对编辑工具是否支持短于 4 秒的输出。' : ''
   const pair=await tools.locate()
-  if(!pair)return outputNote+'缺少媒体工具，未预检动作参考时长。请确认按 24 fps 折算至少 96 帧。'
+  if(!pair)return '缺少媒体工具，未预检动作参考时长。请确认按 24 fps 折算至少 96 帧。'
   const unknown=[]
   for(const file of motion){
     let stream
@@ -129,10 +127,9 @@ export async function validateReferenceVideos(files,tools=mediaTools,script='') 
     if(!Number.isFinite(duration)||duration<=0){unknown.push(file.name);continue}
     const frames=Math.floor(duration*24+1e-6)
     if(frames<MIN_REFERENCE_FRAMES)
-      throw new VideoError('参考视频「'+file.name+'」太短，实际 '+duration.toFixed(2)+' 秒，按 24 fps 折算约 '+frames+' 帧。动作参考至少需要 96 帧，请补足到 4 秒以上并核对输出时长。'+outputNote)
+      throw new VideoError('参考视频「'+file.name+'」太短，实际 '+duration.toFixed(2)+' 秒，按 24 fps 折算约 '+frames+' 帧。动作参考至少需要 96 帧，请补足到至少 4 秒。')
   }
-  if(unknown.length)return outputNote+'无法确认动作参考时长，请手动核对「'+unknown.join('」「')+'」'
-  return outputNote || undefined
+  if(unknown.length)return '无法确认动作参考时长，请手动核对「'+unknown.join('」「')+'」'
 }
 
 // 在转换前确定最终传给 Muse 的文件名、类型和用途，确认页和实际发包均使用这份清单。
@@ -238,7 +235,7 @@ export async function prepare(root,form,plan) {
       plan.prompt = join(dirname(plan.prompt),'muse.txt')
       writeAtomic(plan.prompt,freeOnlyNotice+script)
     }
-    plan.warning=await validateReferenceVideos(plan.inputs,mediaTools,script)
+    plan.warning=await validateReferenceVideos(plan.inputs)
     return plan
   }
   plan.replyFormat='status-line'
@@ -262,7 +259,7 @@ export async function prepare(root,form,plan) {
     if(convert)file.path=await motion(file,folder)
     Object.assign(file,{name,mime,role})
   }
-  plan.warning=await validateReferenceVideos(plan.inputs,mediaTools,script)
+  plan.warning=await validateReferenceVideos(plan.inputs)
   const prompt=preview.prefix+plan.request
   plan.prompt = join(folder,'muse.txt')
   writeAtomic(plan.prompt,prompt)

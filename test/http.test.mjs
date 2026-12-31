@@ -98,14 +98,15 @@ test('实际发送前提示核验，取消不产回执，核对后只发一次�
   assert.equal(first.status,409)
   const {error:referenceWarning,code}=await first.json()
   assert.equal(code,'REFERENCE_CHECK')
-  assert.match(referenceWarning,/2\.93.*缺少媒体工具/)
+  assert.match(referenceWarning,/缺少媒体工具.*96 帧/)
+  assert.doesNotMatch(referenceWarning,/2\.93|输出/)
   assert.equal(warm,0);assert.equal(sent,0)
   assert.ok(!readdirSync(dir.path).includes('preflight'))
-  form.set('referenceChecked',referenceWarning)
+  form.set('referenceChecked','已失效的核对提示')
   form.set('prompt','生成约 3 秒')
   const changed=await (await post()).json()
   assert.equal(changed.code,"REFERENCE_CHECK")
-  assert.match(changed.error,/3 秒/)
+  assert.equal(changed.error,referenceWarning,'更改稿件秒数不应影响素材核验')
   assert.equal(sent,0)
   form.set('referenceChecked',changed.error)
   const ok=await post()
@@ -165,7 +166,8 @@ test('外部清单通过真实命令核对时长，首次拦在本机，确认�
     })}catch(e){return e}
   }
   const first=await invoke()
-  assert.match(first.stderr,/尚未发送给 Muse.*2\.93.*referenceChecked/)
+  assert.match(first.stderr,/尚未发送给 Muse.*缺少媒体工具.*referenceChecked/)
+  assert.doesNotMatch(first.stderr,/2\.93|稿件要求输出/)
   assert.equal(existsSync(join(root,'cli/receipt.json')),false)
   assert.equal(sent,0)
   plan.referenceChecked=JSON.parse(first.stderr.match(/\{"referenceChecked":.*?\}/)[0]).referenceChecked
