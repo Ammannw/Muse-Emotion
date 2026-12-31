@@ -148,3 +148,48 @@ test('缺少探测工具不要求时长确认，有工具仍检查可读性和�
   await assert.rejects(validateReferenceVideos([file]),/没有可用视频轨道/)
   assert.equal(await validateReferenceVideos([{...file,role:'场景参考'}],tools),undefined)
 })
+
+test('动作 GIF 保持原画幅及逐帧节奏，奇数边仅补一像素，转换重名提前显示',async t=>{
+  const tmp=mkdtempDisposableSync(join(tmpdir(),'mv-timing-'))
+  t.after(()=>tmp.remove())
+  const root=join(tmp.path,'runs')
+  // 逻辑画布为 31×53，三个 1×1 色块帧，延时分别为 3、11、7 个百分之一秒。
+  const gif=Buffer.from('4749463839611f003500800000000000ffffff'+
+    ['03','0b','07'].map(delay=>'21f90400'+delay+'0000002c0000000001000100000202440100').join('')+'3b','hex')
+  const form=new FormData()
+  form.set('mode','direct');form.set('prompt','按原节奏挥手')
+  form.append('files',new Blob([gif],{type:'image/gif'}),'动作.gif')
+  const {plan}=await stageForm(root,form)
+  const input=plan.inputs[0].path
+  await prepare(root,form,plan)
+  assert.deepEqual(readFileSync(input),gif)
+  const info=JSON.parse(execFileSync('ffprobe',['-v','error','-show_entries','stream=width,height,duration:frame=pts_time','-of','json',plan.inputs[0].path]))
+  assert.deepEqual([info.streams[0].width,info.streams[0].height],[32,54])
+  assert.deepEqual(info.frames.map(x=>Number(x.pts_time)),[0,.03,.14])
+  assert.equal(Number(info.streams[0].duration),.21)
+  const preview=previewDirect(root,{files:[{mime:'image/gif',name:'动作.gif'},{mime:'video/mp4',name:'动作.mp4'}]})
+  assert.deepEqual(preview.filesForMuse.map(f=>f.name),['动作.mp4','动作 (2).mp4'])
+})
+
+test('同名不同素材按顺序避开已有编号，直发预览与实发相同，外部稿保留原文',async t=>{
+  const tmp=mkdtempDisposableSync(join(tmpdir(),'mv-names-'))
+  t.after(()=>tmp.remove())
+  const root=join(tmp.path,'runs')
+  const files=['画.png','画.png','画 (2).png','画.PNG'].map(name=>({mime:'image/png',name,role:'画面参考'}))
+  const names=['画.png','画 (3).png','画 (2).png','画 (4).PNG']
+  const preview=previewDirect(root,{files})
+  assert.deepEqual(preview.filesForMuse.map(f=>f.name),names)
+  for(const mode of ['agent','direct']){
+    const form=new FormData()
+    form.set('mode',mode);form.set('prompt','保留 @Image2 的衣服')
+    if(mode==='direct')form.set('revision',preview.revision)
+    for(const [i,f] of files.entries()){
+      form.append('files',new Blob([String(i)],{type:f.mime}),f.name)
+      form.append('roles',f.role)
+    }
+    const plan=await prepare(root,form,(await stageForm(root,form)).plan)
+    assert.deepEqual(plan.inputs.map(f=>f.name),names)
+    assert.deepEqual(plan.inputs.map(f=>readFileSync(f.path,'utf8')),['0','1','2','3'])
+    assert.equal(readFileSync(plan.prompt,'utf8'),(mode==='direct'?preview.prefix:'')+'保留 @Image2 的衣服')
+  }
+})

@@ -24,7 +24,7 @@ function checkFields(value) {
 function attachments(form) {
   checkFields(form)
   const {discussion,source}=form||{}
-  if (!uuid(form?.job) || !Array.isArray(form.attachments) ||
+  if (!uuid(form?.job) || (form.pendingJob!=null&&!uuid(form.pendingJob)) || !Array.isArray(form.attachments) ||
       (form.text!=null && typeof form.text!=='string') ||
       (source && !filename(source.name)))
     throw new VideoError('草稿内容无效，请核对来源和素材')

@@ -1,7 +1,7 @@
 import { ask } from '../dialog.js'
 
 // 每条草稿使用自己的会话和回执。只有新消息触发 send，刷新与网络错误都只读或续查。
-export function mountDiscussion(host,{api,change,restart,accountName}) {
+export function mountDiscussion(host,{api,change,activity,restart,accountName}) {
   const panel=document.createElement('section')
   panel.className='co-talk'
   panel.hidden=true
@@ -77,7 +77,7 @@ export function mountDiscussion(host,{api,change,restart,accountName}) {
     }finally{
       if(current?.name===name){
         checking=false
-        if(current.status==='pending')paintStatus()
+        if(current.status==='pending'){paintStatus();activity()}
       }
     }
   }
@@ -88,6 +88,7 @@ export function mountDiscussion(host,{api,change,restart,accountName}) {
     if(watching)pause()
     else{watching=true;issue='';check()}
     paintStatus()
+    activity()
   }
   function restore(result){
     pause()
@@ -100,8 +101,9 @@ export function mountDiscussion(host,{api,change,restart,accountName}) {
     restore,showAccount,
     get value(){return current},
     get waiting(){return current?.status==='pending'},
+    get paused(){return current?.status==='pending'&&!watching&&!checking},
     get reply(){return current?.status==='replied'?current.turns.at(-1).reply:''},
-    disable(value){fresh.disabled=value},
+    disable(value){fresh.disabled=value;action.disabled=value||checking&&!watching},
     async ask(body){
       const step=current?.turns.length||0
       const result=await api('discussion',{...body,action:'send',step})

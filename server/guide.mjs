@@ -92,12 +92,12 @@ export function compose({request, inputs, previous, opinions=[],direction,templa
 }
 
 // 直发路径在本地准备动作参考。保留原 GIF 和自然播放时长，只转换文件格式。
-async function motion(file,folder) {
+export async function convertMotion(input,path) {
   const {ffmpeg}=await mediaTools.require()
-  const path = join(folder,randomUUID()+'.mp4')
   try {
-    await promisify(execFile)(ffmpeg,['-v','error','-n','-ignore_loop','1','-i',file.path,'-an',
-      '-vf','scale=720:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=720:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24',
+    await promisify(execFile)(ffmpeg,['-v','error','-nostdin','-n','-ignore_loop','1','-min_delay','1','-i',input,'-an',
+      // GIF 延时单位为 1/100 秒。保留帧时间戳，H.264 只在右侧、底部补齐奇数边。
+      '-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-fps_mode','passthrough','-enc_time_base','1:100','-bf','0',
       '-c:v','libx264','-pix_fmt','yuv420p',path],{windowsHide:true})
   } catch (cause) { throw new VideoError('GIF 动作参考转换失败，请检查素材或 FFmpeg', {cause}) }
   return path
@@ -123,10 +123,27 @@ export async function validateReferenceVideos(files,tools=mediaTools) {
   }
 }
 
+// 只给发送副本改名，保留顺序及已有编号。大小写不同的名称也应能在 Windows 共存。
+function distinguishNames(files){
+  const key=name=>name.normalize('NFC').toLowerCase()
+  const reserved=new Set(files.map(f=>key(f.name)))
+  const next=new Map()
+  for(const file of files){
+    const id=key(file.name)
+    if(!next.has(id)){next.set(id,2);continue}
+    const ext=extname(file.name),stem=basename(file.name,ext)
+    let i=next.get(id)
+    do {file.name=stem+' ('+(i++)+')'+ext} while(reserved.has(key(file.name)))
+    reserved.add(key(file.name))
+    next.set(id,i)
+  }
+  return files
+}
+
 // 在转换前确定最终传给 Muse 的文件名、类型和用途，确认页和实际发包均使用这份清单。
 function submissionFiles(material){
   let images=0
-  return material.map(({name,mime,role,character})=>{
+  return distinguishNames(material.map(({name,mime,role,character})=>{
     const convert=mime==='image/gif'&&(!role||role==='动作参考')
     if(convert){
       name=basename(name,extname(name))+'.mp4'
@@ -135,7 +152,7 @@ function submissionFiles(material){
     if(mime.startsWith('image/'))images++
     role ||= mime.startsWith('video/')?'动作参考':images===1?'角色人设':'画面参考'
     return {name,mime,role,character,convert}
-  })
+  }))
 }
 
 // 预览和提交使用同一套素材解析。只接受本机角色名和旧版本的素材序号，不接受客户端文件路径。
@@ -216,6 +233,7 @@ export async function prepare(root,form,plan) {
   const use = form.getAll('roles')
   plan.inputs.forEach((f,i)=>{ f.role = use[i] || '' })
   if (plan.mode==='agent') {
+    distinguishNames(plan.inputs)
     // 只按外部模板的独立分隔行拆稿，缺失、重复或空正文均保留整稿供重做时核对。
     const parts=script.split(/^[ \t]*=== 视频提示词 ===[ \t]*$/m)
     if(parts.length===2 && parts[1].trim()) {
@@ -243,11 +261,9 @@ export async function prepare(root,form,plan) {
   plan.character ||= characters[0]||''
   if (!form.get('title')) plan.title = (prev && !plan.fork ? prev.project.title : plan.request.split(/\r?\n/)[0].slice(0,30)) || plan.title
   if (prev && !plan.fork) plan.character ||= prev.project.character
-  if (new Set(preview.filesForMuse.map(f=>f.name)).size !== plan.inputs.length)
-    throw new VideoError('参考素材文件名重复，请移除重复项或改名')
   for (const [index,{name,mime,role,convert}] of preview.filesForMuse.entries()) {
     const file=plan.inputs[index]
-    if(convert)file.path=await motion(file,folder)
+    if(convert)file.path=await convertMotion(file.path,join(folder,randomUUID()+'.mp4'))
     Object.assign(file,{name,mime,role})
   }
   await validateReferenceVideos(plan.inputs)

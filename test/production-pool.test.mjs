@@ -50,6 +50,7 @@ test('任务池按并行上限分配不同账号，暂停后可续查并释放�
   const plan=(alias='')=>({alias,title:'test',prompt,inputs:[]})
   await Promise.all([pool.send('one',plan()),pool.send('two',plan())])
   assert.deepEqual(pool.state().activeTasks.sort(),['one','two'])
+  assert.deepEqual(pool.state().accountInfo.filter(a=>a.busy).map(a=>a.alias).sort(),pool.state().tasks.map(t=>t.alias).sort())
   const selected=pool.activeEntries().map(([,desk])=>desk.selected.id)
   assert.equal(new Set(selected).size,2)
   await assert.rejects(pool.send('three',plan()),/最大并行制作数/)

@@ -42,6 +42,12 @@ export class ProductionPool {
     const base = this.control.state()
     const taskStates = this.activeEntries().map(([name, desk]) => ({ name, ...desk.state() }))
     const activeTasks = taskStates.map(item => item.name)
+    const busy=new Set([...this.desks.values()].map(desk=>this.claims.get(desk)).filter(Boolean))
+    for(const {id,alias} of this.driver.accounts()){
+      if(!busy.has(id))continue
+      const entry=base.accountInfo.find(a=>a.alias===alias)
+      if(entry)entry.busy=true
+    }
     return {
       ...base,
       controlActive: base.active ?? null,

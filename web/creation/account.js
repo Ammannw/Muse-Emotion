@@ -26,8 +26,8 @@ export function fillAccounts(select,state,pick,locked=false){
   for(const alias of list){
     const option=new Option(alias,alias)
     const entry=state.accountInfo?.find(a=>a.alias===alias)
-    if(entry?.needsLogin||entry?.signingIn){
-      option.textContent=alias+(entry.signingIn?' · 登录中':' · 需登录')
+    if(entry?.busy||entry?.needsLogin||entry?.signingIn){
+      option.textContent=alias+(entry.busy?' · 制作中':entry.signingIn?' · 登录中':' · 需登录')
       option.disabled=true
     }
     options.push(option)

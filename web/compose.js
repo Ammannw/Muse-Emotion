@@ -55,23 +55,23 @@ export function mountComposer(host, { api, submitted }) {
   const clear = $('.co-notice button')
   const generate=$('#create-generate')
   let state, names = [], attachments = [], source, choice, job = crypto.randomUUID()
-  let portraits=[],intent,edited,production
+  let portraits=[],intent,edited,production,pendingJob
   let loaded = false, sending = false, uncertain = false, focused = false, shown = []
   const objectUrls = []
   const busy = () => !loaded || sending || uncertain
   const activeCount = () => state?.activeTasks?.length ?? (state?.active ? 1 : 0)
   const taskFull = () => activeCount() >= (state?.policy?.maxParallel ?? 1)
   const sync=()=>{controls();save()}
-  const talk=mountDiscussion(host,{api,change:sync,restart:abandonDiscussion,accountName:pick=>discussionName(state,pick)})
+  const talk=mountDiscussion(host,{api,change:sync,activity:controls,restart:abandonDiscussion,accountName:pick=>discussionName(state,pick)})
   const style=mountStyles(host,{api,change:sync})
-  const confirmPlan=mountConfirm(host,{submit:submitVideo,edit:value=>{edited=value;save()},
+  const confirmPlan=mountConfirm(host,{submit:submitVideo,edit:value=>{edited=value&&{...value,paused:talk.paused};save()},
     choose:value=>{production=value;save()}})
 
   const drafts=draftStore(api,$('.co-save'))
   const picker=mountDraftPicker({store:drafts,open:switchDraft,report:text=>warning.textContent=text})
   function save() {
     if (!loaded) return
-    drafts.save({text:prompt.value,source,choice,job,uncertain,portraits,intent,edited,production,
+    drafts.save({text:prompt.value,source,choice,job,uncertain,pendingJob,portraits,intent,edited,production,
       discussion:talk.value,style:style.selected,attachments})
   }
   function accounts() {
@@ -85,15 +85,16 @@ export function mountComposer(host, { api, submitted }) {
     for (const btn of form.querySelectorAll('button,select,input')) btn.disabled = busy()
     clear.hidden = !loaded || sending || !(uncertain||talk.value||prompt.value||attachments.length||source||portraits.length)
     talk.disable(busy())
-    const unavailable=!state?.accounts?.some(a=>{const info=state.accountInfo?.find(x=>x.alias===a);return !info?.needsLogin&&!info?.signingIn})
+    const unavailable=!state?.accounts?.some(a=>{const info=state.accountInfo?.find(x=>x.alias===a);return !info?.busy&&!info?.needsLogin&&!info?.signingIn})
     const missing=unavailable||alias.selectedOptions[0]?.disabled||changedAccount(state,choice)
     alias.disabled = busy() || !!talk.value || !state?.accounts?.length
-    const blocked=busy()||!style.selected||talk.waiting
-    generate.disabled=blocked||taskFull()||unavailable||!(prompt.value.trim()||talk.reply)
-    send.disabled=blocked||(!talk.value&&!!missing)||!prompt.value.trim()
-    send.title=talk.waiting?'等待上一轮回复':
+    const blocked=busy()||!style.selected
+    generate.disabled=blocked||(talk.waiting&&!talk.paused)||taskFull()||unavailable||!(prompt.value.trim()||talk.reply)
+    const locked=talk.value&&state?.accountInfo?.find(a=>a.key&&a.key===talk.value.key)
+    send.disabled=blocked||talk.waiting||!!locked?.busy||(!talk.value&&!!missing)||!prompt.value.trim()
+    send.title=talk.waiting?'等待上一轮回复':locked?.busy?'讨论账号正在制作':
       !talk.value&&missing?state?.issue||'请检查账号':'Enter 仅发送文字给 Muse，素材将在确认生成时上传'
-    prompt.placeholder=talk.value?'继续讨论，或确认方案生成视频…':'描述你的想法，或拖入参考素材…'
+    prompt.placeholder=talk.paused?'输入完整制作要求，或续查原讨论…':talk.value?'继续讨论，或确认方案生成视频…':'描述你的想法，或拖入参考素材…'
     alias.title=talk.value?'讨论锁定在 '+discussionName(state,talk.value)+'，生成前可另选制作账号':'讨论账号 · '+(alias.selectedOptions[0]?.text||'')
     if(!$('#create-style').options.length)$('#create-style').disabled=true
     $('#edit-style').disabled=busy()||!style.selected
@@ -260,6 +261,7 @@ export function mountComposer(host, { api, submitted }) {
   }
   function reset() {
     uncertain = sending = false
+    pendingJob=undefined
     job = crypto.randomUUID()
     portraits=[]
     intent=edited=production=undefined
@@ -327,7 +329,7 @@ export function mountComposer(host, { api, submitted }) {
     const meta={style:style.selected,characters:characters(),parent:source?.name,fork:source?.fork,
       files:inputs.filter(a=>a.file).map(({name,mime,role})=>({name,mime,role})),
       inherit:inputs.filter(a=>!a.file).map(({index,role})=>({index,role}))}
-    return {idea:prompt.value.trim(),proposal:talk.reply,proposalStyle:talk.value?.turns.at(-1)?.style,
+    return {idea:prompt.value.trim(),paused:talk.paused,proposal:talk.reply,proposalStyle:talk.reply&&talk.value?.turns.at(-1)?.style,
       discussion:talk.value&&{alias:talk.value.alias,key:talk.value.key},job,meta,inputs}
   }
   function changedSince(snapshot){
@@ -347,7 +349,7 @@ export function mountComposer(host, { api, submitted }) {
       if(changedSince(snapshot))throw Error('素材或方案已变化，请重新点击「生成视频」核对。')
       const refreshed=style.sync(preview.settings)
       const picked=production??talk.value??choice??pickAccount(state)
-      confirmPlan.open(snapshot,preview,edited,refreshed,state,picked)
+      confirmPlan.open(snapshot,preview,!!edited?.paused===snapshot.paused?edited:undefined,refreshed,state,picked)
     }catch(e){warning.textContent=e.message}
     finally{previewing=false}
   }
@@ -360,7 +362,7 @@ export function mountComposer(host, { api, submitted }) {
       warning.textContent='制作账号已变化，请重新选择制作账号。'
       return
     }
-    if(generate.disabled||busy()||producer.alias&&state.accountInfo?.some(a=>a.alias===producer.alias&&(a.needsLogin||a.signingIn))){
+    if(generate.disabled||busy()||producer.alias&&state.accountInfo?.some(a=>a.alias===producer.alias&&(a.busy||a.needsLogin||a.signingIn))){
       warning.textContent='当前无法提交，请先核对账号和任务状态。'
       return
     }
@@ -369,7 +371,9 @@ export function mountComposer(host, { api, submitted }) {
     formData.set('confirmed','1')
     formData.set('revision',revision)
     formData.set('style',snapshot.meta.style)
-    formData.set('name',snapshot.job)
+    // 暂停中的讨论要保留原编号，新制作使用独立回执，响应丢失时按该编号核对。
+    pendingJob=snapshot.paused?crypto.randomUUID():snapshot.job
+    formData.set('name',pendingJob)
     formData.set('alias',producer.alias)
     if(producer.key)formData.set('accountKey',producer.key)
     formData.set('prompt',text)
@@ -396,6 +400,7 @@ export function mountComposer(host, { api, submitted }) {
     try { await drafts.flush() }
     catch(err){
       sending=uncertain=false
+      pendingJob=undefined
       warning.textContent='草稿未保存，尚未提交 · '+err.message
       controls()
       return
@@ -404,13 +409,23 @@ export function mountComposer(host, { api, submitted }) {
     catch (err) {
       sending = false
       uncertain = !err.status
+      if(!uncertain)pendingJob=undefined
       warning.textContent = err.message
       controls()
       save()
       return
     }
-    reset()
+    finishSubmission()
     await submitted(result.name)
+  }
+  function finishSubmission(){
+    if(!pendingJob||pendingJob===job)return reset()
+    sending=uncertain=false
+    pendingJob=undefined
+    if(edited?.paused)edited=undefined
+    prompt.value=''
+    accounts()
+    changed()
   }
 
   function update(next, characterNames) {
@@ -424,9 +439,9 @@ export function mountComposer(host, { api, submitted }) {
       names = [...characterNames]
       draw()
     }
-    if (loaded && uncertain && !sending && state?.jobs?.some(j=>j.name === job)) {
-      const original = job
-      reset()
+    if (loaded && uncertain && !sending && state?.jobs?.some(j=>j.name === (pendingJob||job))) {
+      const original = pendingJob||job
+      finishSubmission()
       submitted(original)
     }
     controls()
@@ -450,6 +465,7 @@ export function mountComposer(host, { api, submitted }) {
     source=saved.source
     job=saved.job
     uncertain=saved.uncertain
+    pendingJob=saved.pendingJob
     portraits=saved.portraits||[]
     intent=saved.intent
     edited=saved.edited

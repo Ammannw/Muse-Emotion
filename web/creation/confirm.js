@@ -34,6 +34,8 @@ export function mountConfirm(host,{submit,edit,choose}) {
     const destination=account.value?'「'+account.value+'」':'自动选定的账号'
     const transfer=source&&source!==account.value?'讨论留在「'+source+'」，由'+destination:''
     $('.co-routing').textContent=changed?'原制作账号已变更或无法核实，请重新选择制作账号。':
+      state.accountInfo?.some(a=>a.alias===producer.alias&&a.busy)?'该账号正在制作，请选择空闲账号或自动选择。':
+      snapshot.paused?'仅使用当前稿和所选素材，原讨论保留，可稍后续查。':
       (transfer||'制作时')+'新开会话'+(source?'，不带聊天记录。':'。')
     $('.co-routing').classList.toggle('error',changed)
     $('details p').textContent=prefix+text.value.trim()
@@ -105,7 +107,7 @@ export function mountConfirm(host,{submit,edit,choose}) {
     $('.co-review-warning').textContent=[changed&&'讨论后切换了画面风格，请核对制作要求中的原有描述。',refreshed&&'风格或提示词已更新，请重新核对。'].filter(Boolean).join(' ')
     details.open=refreshed||!!changed
     const references=material.map((f,index)=>[f.character&&'@'+f.character,f.name,f.role,
-      filesForMuse[index].convert&&'转为 '+filesForMuse[index].name].filter(Boolean).join(' · '))
+      filesForMuse[index].name!==f.name&&'→ '+filesForMuse[index].name].filter(Boolean).join(' · '))
     $('.co-references').textContent=references.join('\n')
     $('.co-summary').textContent=[style,material.length?material.length+' 份素材':'纯文字',
       previous&&'含前版创意',opinions.length&&opinions.length+' 条批注'].filter(Boolean).join(' · ')

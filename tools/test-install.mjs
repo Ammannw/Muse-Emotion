@@ -75,7 +75,9 @@ function checkMotion(gif) {
   const result=streams(motion.path)
   assert.deepEqual(result.map(s=>s.codec_name),['h264'])
   const [clip]=result
-  assert.deepEqual([clip.width,clip.height,clip.avg_frame_rate,Number(clip.nb_read_frames),Number(clip.duration)],[720,720,'24/1',96,4])
+  const [reference]=streams(gif)
+  assert.deepEqual([clip.width,clip.height,Number(clip.nb_read_frames)],[reference.width,reference.height,Number(reference.nb_read_frames)])
+  assert.ok(Math.abs(Number(clip.duration)-Number(reference.duration))<0.001)
 }
 async function server(fn) {
   const p=spawn(node,[...flag,join(app,'server/index.mjs'),'--desktop'],{cwd:base,env,windowsHide:true,stdio:['pipe','pipe','inherit']})
@@ -271,7 +273,7 @@ try {
       assert.equal(check.codec_name,'gif')
       assert.equal(Number(check.nb_frames),12)
       await shot('edit')
-      checkMotion(sample('动作参考.gif',4,'-vf','scale=320:320','-f','gif'))
+      checkMotion(sample('动作参考.gif',4,'-f','gif'))
       const movie=await importClip(mov,12)
       const output=agent('export',movie)
       assert.equal(Number(streams(join(work,output.path))[0].nb_read_frames),12)
