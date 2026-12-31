@@ -43,8 +43,8 @@ export function replyStatus(replies,stage,format='legacy') {
     if(reply.isCommentary||reply.isFinalReply===false||!reply.text?.trim())continue
     const text=reply.text.trim()
     if(rejected(text)){
-      const motion=/96\s*(?:帧|frames)|reference video \d+ is/i.test(text)
-      stage('generate',motion?'Muse 参数校验未通过，请核对动作参考按 24 fps 折算是否达到 96 帧，勿原样重投':'Muse 参数校验未通过，请查看制作会话并修正输入，勿原样重投')
+      const motion=/(?<!\d)96\s*(?:帧|frames)/i.test(text)
+      stage('generate',motion?'Muse 参数校验未通过，本次工具提到 96 帧，请按制作会话中的实际要求调整素材，勿原样重投':'Muse 参数校验未通过，请查看制作会话并修正输入，勿原样重投')
       return 'failed'
     }
     const label=statusLine.exec(text)?.[1].trim()

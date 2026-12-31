@@ -77,7 +77,7 @@ test('本地真实 HTTP 从表单到回片，重连不重复提交，刷新不�
   assert.equal((await get('/api/video/demo/receipt.json')).status, 409)
 })
 
-test('实际发送前提示核验，取消不产回执，核对后只发一次，重复确认不会重投',async t=>{
+test('缺少探测工具时直接发送一次，已有回执仍阻止重投',async t=>{
   const {mediaTools}=await import('../server/environment.mjs')
   t.mock.method(mediaTools,'locate',async()=>null)
   const dir=mkdtempDisposableSync(join(tmpdir(),'me-preflight-'))
@@ -94,21 +94,8 @@ test('实际发送前提示核验，取消不产回执，核对后只发一次�
   form.set('name','preflight');form.set('prompt','时长：2.93 秒')
   form.append('files',new Blob(['fixture'],{type:'video/mp4'}),'ref.mp4')
   const post=()=>fetch(app.url+'/api/jobs/deliver',{method:'POST',headers:{'X-Muse-Video':'1'},body:form})
-  const first=await post()
-  assert.equal(first.status,409)
-  const {error:referenceWarning,code}=await first.json()
-  assert.equal(code,'REFERENCE_CHECK')
-  assert.match(referenceWarning,/缺少媒体工具.*96 帧/)
-  assert.doesNotMatch(referenceWarning,/2\.93|输出/)
   assert.equal(warm,0);assert.equal(sent,0)
   assert.ok(!readdirSync(dir.path).includes('preflight'))
-  form.set('referenceChecked','已失效的核对提示')
-  form.set('prompt','生成约 3 秒')
-  const changed=await (await post()).json()
-  assert.equal(changed.code,"REFERENCE_CHECK")
-  assert.equal(changed.error,referenceWarning,'更改稿件秒数不应影响素材核验')
-  assert.equal(sent,0)
-  form.set('referenceChecked',changed.error)
   const ok=await post()
   assert.equal(ok.status,202,await ok.text())
   assert.equal((await post()).status,409)
@@ -130,7 +117,7 @@ test('发包前连接中断在 HTTP 和连接层合计只记一次，保留操�
   assert.deepEqual(recentFailures(dir.path).map(x=>[x.code,x.operation]),[['TIMEOUT','gateway.connect']])
 })
 
-test('外部清单通过真实命令核对时长，首次拦在本机，确认后只发送一次',async t=>{
+test('外部清单无需时长确认，上游确实拒绝时停止且只发送一次',async t=>{
   const {mediaTools}=await import('../server/environment.mjs')
   const {writeFileSync,existsSync}=await import('node:fs')
   const {execFile}=await import('node:child_process')
@@ -165,14 +152,12 @@ test('外部清单通过真实命令核对时长，首次拦在本机，确认�
       cwd:dir.path,windowsHide:true,timeout:12000,env:{...process.env,MUSE_VIDEO_ACCOUNTS:accountDir,MUSE_VIDEO_PORT:new URL(app.url).port}
     })}catch(e){return e}
   }
-  const first=await invoke()
-  assert.match(first.stderr,/尚未发送给 Muse.*缺少媒体工具.*referenceChecked/)
-  assert.doesNotMatch(first.stderr,/2\.93|稿件要求输出/)
   assert.equal(existsSync(join(root,'cli/receipt.json')),false)
   assert.equal(sent,0)
-  plan.referenceChecked=JSON.parse(first.stderr.match(/\{"referenceChecked":.*?\}/)[0]).referenceChecked
   const last=await invoke()
   assert.equal(last.code,2,last.stderr)
+  assert.ok(existsSync(join(root,'cli/receipt.json')))
+  assert.doesNotMatch(last.stderr,/尚未发送|时长核验/)
   assert.equal(JSON.parse(last.stdout).status,'failed')
   assert.equal(sent,1)
 })

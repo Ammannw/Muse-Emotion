@@ -12,11 +12,10 @@ import { directory } from './runs.mjs'
 import { styles,guidance,template as stageTemplate } from './creation/styles.mjs'
 
 const base = fileURLToPath(new URL('..',import.meta.url))
-export const rule = '2026-12-29.6'
+export const rule = '2026-12-31.1'
 const freeOnlyNotice = '本次仅用现有免费套餐基础额度。不得付费、使用额外额度或开通订阅，若需要则停止并说明。\n'
 const read = file => readFileSync(join(base,file),'utf8').trim()
 const mime = { '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':'image/png', '.webp':'image/webp' }
-export const MIN_REFERENCE_FRAMES = 96
 
 export function roles(root) {
   const work = workspace(root)
@@ -104,32 +103,24 @@ async function motion(file,folder) {
   return path
 }
 
-// 编辑工具按 24 fps 折算视频时长。音轨长度、源帧率和文件名均不能代替视频时间轴。
+// 仅在有探测工具时检查动作视频是否可读取。时长和帧数由本次制作工具判断。
 export async function validateReferenceVideos(files,tools=mediaTools) {
   const motion=files.filter(f=>f.mime?.startsWith('video/') && (!f.role || /动作|运动|节拍|motion/i.test(f.role)))
   if(!motion.length)return
   const pair=await tools.locate()
-  if(!pair)return '缺少媒体工具，未预检动作参考时长。请确认按 24 fps 折算至少 96 帧。'
-  const unknown=[]
+  if(!pair)return
   for(const file of motion){
     let stream
     try {
       const {stdout}=await promisify(execFile)(pair.ffprobe,[
-        '-v','error','-select_streams','v:0','-show_entries','stream=duration:stream_tags=DURATION','-of','json',file.path
+        '-v','error','-select_streams','v:0','-show_entries','stream=index','-of','json',file.path
       ],{windowsHide:true})
       stream=JSON.parse(stdout).streams?.[0]
     }catch(cause){
       throw new VideoError('无法读取参考视频「'+file.name+'」，请检查素材或 FFprobe',{cause})
     }
     if(!stream)throw new VideoError('参考视频「'+file.name+'」没有可用视频轨道')
-    const stamp=stream.tags?.DURATION?.match(/^(\d+):(\d+):([\d.]+)$/)
-    const duration=Number(stream.duration) || (stamp && +stamp[1]*3600 + +stamp[2]*60 + +stamp[3])
-    if(!Number.isFinite(duration)||duration<=0){unknown.push(file.name);continue}
-    const frames=Math.floor(duration*24+1e-6)
-    if(frames<MIN_REFERENCE_FRAMES)
-      throw new VideoError('参考视频「'+file.name+'」太短，实际 '+duration.toFixed(2)+' 秒，按 24 fps 折算约 '+frames+' 帧。动作参考至少需要 96 帧，请补足到至少 4 秒。')
   }
-  if(unknown.length)return '无法确认动作参考时长，请手动核对「'+unknown.join('」「')+'」'
 }
 
 // 在转换前确定最终传给 Muse 的文件名、类型和用途，确认页和实际发包均使用这份清单。
@@ -235,7 +226,7 @@ export async function prepare(root,form,plan) {
       plan.prompt = join(dirname(plan.prompt),'muse.txt')
       writeAtomic(plan.prompt,freeOnlyNotice+script)
     }
-    plan.warning=await validateReferenceVideos(plan.inputs)
+    await validateReferenceVideos(plan.inputs)
     return plan
   }
   plan.replyFormat='status-line'
@@ -259,7 +250,7 @@ export async function prepare(root,form,plan) {
     if(convert)file.path=await motion(file,folder)
     Object.assign(file,{name,mime,role})
   }
-  plan.warning=await validateReferenceVideos(plan.inputs)
+  await validateReferenceVideos(plan.inputs)
   const prompt=preview.prefix+plan.request
   plan.prompt = join(folder,'muse.txt')
   writeAtomic(plan.prompt,prompt)

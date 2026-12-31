@@ -400,21 +400,7 @@ export function mountComposer(host, { api, submitted }) {
       controls()
       return
     }
-    try {
-      try { result=await api('jobs/deliver',formData) }
-      catch(err){
-        if(err.code!=='REFERENCE_CHECK')throw err
-        const proceed=await ask('请核对动作参考',err.message+' 还没有发送给 Muse。','核对后继续')
-        if(!proceed){
-          sending=uncertain=false
-          controls()
-          save()
-          return
-        }
-        formData.set('referenceChecked',err.message)
-        result=await api('jobs/deliver',formData)
-      }
-    }
+    try { result=await api('jobs/deliver',formData) }
     catch (err) {
       sending = false
       uncertain = !err.status

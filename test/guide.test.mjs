@@ -38,7 +38,7 @@ test('外部稿透传。直发绑定实际素材，补拍继承选定输入和�
   assert.match(readFileSync(third.prompt,'utf8'),/一个角色挥手[\s\S]+动作再小些[\s\S]+1.8 秒 · 这里停一下[\s\S]+尾巴甩慢些/)
 })
 
-test('参考视频少于 96 帧时在本地阻止提交', async t=>{
+test('两秒动作参考保留原文件，发送稿按参考取整并允许灵活调整', async t=>{
   const tmp=mkdtempDisposableSync(join(tmpdir(),'mv-reference-'))
   t.after(()=>tmp.remove())
   const root=join(tmp.path,'runs'), file=join(tmp.path,'short.mp4')
@@ -49,7 +49,15 @@ test('参考视频少于 96 帧时在本地阻止提交', async t=>{
   form.set('prompt','把角色替换进动作参考')
   form.append('files',new Blob([readFileSync(file)],{type:'video/mp4'}),'short.mp4')
   const {plan}=await stageForm(root,form)
-  await assert.rejects(prepare(root,form,plan),/参考视频「short\.mp4」太短.*48 帧/)
+  await prepare(root,form,plan)
+  assert.deepEqual(readFileSync(plan.inputs[0].path),readFileSync(file))
+  assert.equal(plan.warning,undefined)
+  const text=readFileSync(plan.prompt,'utf8')
+  assert.match(text,/动作参考.*整数秒.*增减几秒/)
+  assert.match(text,/本次明确需求优先/)
+  assert.match(text,/不.*重复动作/)
+  assert.match(context(root).template,/动作参考.*整数秒/)
+  assert.match(context(root).styles.discuss,/动作参考.*整数秒/)
 })
 
 const scene='A cat waves.\r\n\r\n0–1s: Glance up.\r\n\r\n@Image1 keeps her identity.\r\n\r\n收尾停半秒。'
@@ -106,7 +114,7 @@ test('无分界与分界歧义的旧稿保留完整原文供确认，操作要�
   }
 })
 
-test('动作参考以视频时间轴折算，不按源帧数拦截，也不误伤场景参考',async t=>{
+test('不同帧率、短动作和场景参考都可发送，保留明确的输出时长',async t=>{
   const tmp=mkdtempDisposableSync(join(tmpdir(),'mv-rate-'))
   t.after(()=>tmp.remove())
   async function check(fps,count,role,mode){
@@ -119,18 +127,24 @@ test('动作参考以视频时间轴折算，不按源帧数拦截，也不误�
     const root=join(tmp.path,'runs')
     return prepare(root,form,(await stageForm(root,form)).plan)
   }
-  await assert.rejects(check(30,112,'动作参考','agent'),/3\.73.*89 帧/)
-  await assert.rejects(check(60,120,'动作参考','direct'),/48 帧/)
-  for(const plan of [await check(15,75,'动作参考','direct'),await check(24,96,'动作参考','agent')]){
+  for(const plan of [await check(30,112,'动作参考','agent'),await check(60,120,'动作参考','direct'),
+    await check(15,75,'动作参考','direct'),await check(24,96,'动作参考','agent')]){
     assert.equal(plan.warning,undefined)
     assert.match(readFileSync(plan.prompt,'utf8'),/生成约 2\.93 秒/)
   }
   await check(30,88,'场景参考','direct')
 })
 
-test('轻量版缺少探测组件时只提示核验实际动作素材',async()=>{
+test('缺少探测工具不要求时长确认，有工具仍检查可读性和视频轨道',async t=>{
+  const file={mime:'video/mp4',role:'原片动作和场景',name:'short.mp4'}
   const tools={locate:async()=>null}
-  const result=await validateReferenceVideos([{mime:'video/mp4',role:'原片动作和场景'}],tools)
-  assert.match(result,/缺少媒体工具.*96 帧/)
-  assert.equal(await validateReferenceVideos([{mime:'video/mp4',role:'场景参考'}],tools),undefined)
+  assert.equal(await validateReferenceVideos([file],tools),undefined)
+  const temp=mkdtempDisposableSync(join(tmpdir(),'mv-track-'))
+  t.after(()=>temp.remove())
+  file.path=join(temp.path,'bad.mp4')
+  writeFileSync(file.path,'not a movie')
+  await assert.rejects(validateReferenceVideos([file]),/无法读取参考视频/)
+  execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','anullsrc','-t','0.1','-c:a','aac',file.path],{windowsHide:true})
+  await assert.rejects(validateReferenceVideos([file]),/没有可用视频轨道/)
+  assert.equal(await validateReferenceVideos([{...file,role:'场景参考'}],tools),undefined)
 })

@@ -319,7 +319,7 @@ test('参数拒绝结束跟踪，保留原回执且不自动重投，迟到附�
   assert.equal(desk.state().active,null)
   const row=jobs(root)[0]
   assert.equal(row.status,'failed')
-  assert.match(row.message,/校验.*24.*96/)
+  assert.match(row.message,/校验.*本次工具.*96 帧.*勿原样重投/)
   assert.equal(row.retryReason,false)
   events.push({role:'assistant',seq:3,files:[{kind:'video',mime:'video/mp4',name:'out.mp4',path:'out.mp4'}]})
   assert.equal((await desk.resume('rejected')).status,'downloaded')
