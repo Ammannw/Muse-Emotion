@@ -39,7 +39,7 @@ async function fixture(t,mode='agent',withFiles=true) {
   }
   async function issue(task,request,alias) {
     const copy={...request,alias}
-    await submit(fleet,alias,join(root,task),copy,()=>register(root,task,copy))
+    await submit(fleet,alias,join(root,task),copy,reserve=>register(root,task,copy,reserve))
     progress(join(root,task),'failed','generate')
   }
   await issue(name,plan,plan.alias)
