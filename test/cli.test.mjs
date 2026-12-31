@@ -244,6 +244,21 @@ test('Agent 读取带素材的本地草稿和讨论，提供可打开的路径�
   const record=await local('discussion',job)
   assert.deepEqual(record,draft.discussion)
   assert.equal(record.step,1)
+  const latest={...discussion,status:'replied',turns:[{text:'动作建议',reply:'旧稿'},{text:'再改',reply:'新稿'}]}
+  writeFileSync(join(folder,'discussion.json'),JSON.stringify({...latest,sessionId:'hidden-session',accountKey:'hidden-key'}))
+  const chars=join(root,'assets','characters')
+  mkdirSync(chars,{recursive:true})
+  for(const name of ['测试','测试猫'])writeFileSync(join(chars,name+'.png'),'image')
+  const newer={...form,text:'@测试猫 挥手',discussion:{...discussion,status:'replied',turns:latest.turns.slice(0,1)},
+    attachments:[{name:'a.png',mime:'image/png',local:true},{name:'b.gif',mime:'image/gif',local:true}]}
+  await writeDraft(join(root,'runs'),{action:'save',id,revision:1,form:newer},
+    newer.attachments.map(f=>new File(['fixture'],f.name,{type:f.mime})))
+  const current=await local('draft',id)
+  assert.deepEqual(current.discussion,await local('discussion',job))
+  assert.equal(current.discussion.turns.at(-1).reply,'新稿')
+  assert.deepEqual(current.portraits,['测试猫'])
+  assert.deepEqual(current.inputs.map(f=>f.role),['画面参考','动作参考'])
+  assert.doesNotMatch(JSON.stringify(current),/hidden-/)
   assert.equal((await local('help')).workspace,root)
 })
 

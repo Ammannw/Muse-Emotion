@@ -38,7 +38,7 @@ const open=async()=>({
       if(input.attachmentIds)sends.push(input)
       else{
         discussions.push(input)
-        const text=discussions.length===1?'先抬眼，再转头。':'收尾时轻轻眨眼。'
+        const text=['先抬眼，再转头。','收尾时轻轻眨眼。','外部接手后改为挥手。','最终改为双手挥手。'][discussions.length-1]
         events.push({role:'assistant',seq:events.length+1,text,isFinalReply:true,files:[]})
       }
       return {sent:true}
@@ -218,7 +218,31 @@ try{
   for(const item of discussions)assert.doesNotMatch(item.text,/窗影\.png|海边\.png|海边挥手/)
   assert.equal(uploads.length,0)
   await shot('resumed')
+  const active=(await (await page.request.get(app.url+'/api/drafts')).json()).active
+  const {form}=await (await page.request.get(app.url+'/api/drafts?id='+active)).json()
+  async function external(step,text){
+    for(const action of ['send','check']){
+      const response=await page.request.post(app.url+'/api/discussion',{
+        headers:{'X-Muse-Video':'1'},data:{name:form.job,action,step,text}
+      })
+      assert.ok(response.ok(),await response.text())
+    }
+  }
+  await external(2,'接手修改')
+  await page.reload()
+  await ready('')
+  await $('.co-muse:has-text("外部接手后改为挥手")').waitFor()
   await $('#create-generate').click()
+  await $('.co-confirm[open]').waitFor()
+  assert.equal(await $('.co-confirm textarea').inputValue(),'外部接手后改为挥手。')
+  await external(3,'确认期间外部又有修改')
+  await click('确认生成')
+  await $('.co-notice:has-text("讨论已更新")').waitFor()
+  assert.equal(sends.length,0)
+  assert.equal(uploads.length,0)
+  await $('#create-generate').click()
+  await $('.co-confirm[open]').waitFor()
+  assert.equal(await $('.co-confirm textarea').inputValue(),'最终改为双手挥手。')
   await $('.co-references:has-text("窗影.png")').waitFor()
   assert.doesNotMatch(await $('.co-confirm details p').textContent(),/海边\.png|海边挥手/)
   assert.equal(uploads.length,0)
@@ -226,6 +250,8 @@ try{
   await page.getByRole('button',{name:'暂停查询'}).waitFor()
   assert.deepEqual(uploads,[{name:'窗影.png',mime:'image/png',bytes:image}])
   assert.equal(sends.length,1)
+  assert.match(sends[0].text,/最终改为双手挥手/)
+  assert.doesNotMatch(sends[0].text,/收尾时轻轻眨眼|外部接手后改为挥手/)
   assert.deepEqual(sends[0].attachmentIds,['窗影.png'])
   assert.notEqual(sends[0].sessionId,discussions[0].sessionId)
   await $('#home').click()
@@ -245,7 +271,7 @@ try{
   assert.deepEqual((await (await fetch(app.url+'/api/drafts')).json()).items,[])
   assert.ok(requests.some(r=>r.path==='/api/jobs/deliver'))
   assert.ok(requests.filter(r=>r.path!=='/api/identity').every(r=>r.workspace===workspace))
-  assert.equal(requests.filter(r=>r.path==='/api/identity').length,3)
+  assert.equal(requests.filter(r=>r.path==='/api/identity').length,4,'含外部续聊后重新打开工作台')
   await shot('workspace-changed')
   await page.reload()
   await ready('')

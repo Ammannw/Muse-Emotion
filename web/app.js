@@ -126,9 +126,9 @@ async function api(path, body, retry=true) {
   // MEDIA_REQUIRED 只会在本地备料或本地媒体操作中返回。不要重试已提交的生成。
   if(!res.ok && data.code==='MEDIA_REQUIRED' && retry){
     if(await environment.prepare())return api(path,body,false)
-    throw Error('视频工具尚未就绪，可在「设置 → 关于」中配置。')
+    data.error='视频工具尚未就绪，可在「设置 → 关于」中配置。'
   }
-  if (!res.ok) throw Object.assign(Error(data.error),{status:res.status,code:data.code})
+  if (!res.ok) throw Object.assign(Error(data.error),{status:res.status,code:data.code,submission:data.submission})
   return catalog?{etag:res.headers.get('etag'),data}:data
 }
 

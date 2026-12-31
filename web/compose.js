@@ -1,3 +1,4 @@
+import {mentions,materialRole,roleImage,roleMotion} from './creation/materials.js'
 import {mediaType} from './media-type.js'
 import { mountStyles } from './creation/styles.js'
 import { mountDiscussion } from './creation/discussion.js'
@@ -8,7 +9,6 @@ import { mountDraftPicker } from './creation/draft-picker.js'
 import { changedAccount, discussionName, fillAccounts, pickAccount, restorePick } from './creation/account.js'
 
 const encode = encodeURIComponent
-const roleImage = '角色人设', roleMotion = '动作参考'
 const node = (tag, text) => {
   const el = document.createElement(tag)
   if (text) el.textContent = text
@@ -72,7 +72,7 @@ export function mountComposer(host, { api, submitted }) {
   function save() {
     if (!loaded) return
     drafts.save({text:prompt.value,source,choice,job,uncertain,pendingJob,portraits,intent,edited,production,
-      discussion:talk.value,style:style.selected,attachments})
+      discussion:talk.value,pausedStep:talk.pausedStep,style:style.selected,attachments})
   }
   function accounts() {
     fillAccounts(alias,state,talk.value||choice,!!talk.value)
@@ -101,23 +101,9 @@ export function mountComposer(host, { api, submitted }) {
     form.classList.toggle('co-busy', sending)
     if (uncertain && !sending) warning.textContent = '发送结果待确认，请先到作品中核对，勿重复发送。'
   }
-  function tokens() {
-    const result = []
-    const ordered = [...names].sort((a,b) => b.length-a.length)
-    for (const match of prompt.value.matchAll(/(?<![A-Za-z0-9._-])@/g)) {
-      const name = ordered.find(n => prompt.value.startsWith(n,match.index+1))
-      if (name) result.push({name, at:match.index})
-    }
-    return result
-  }
+  function tokens(){return mentions(prompt.value,names)}
   function characters() { return [...new Set([...portraits,...tokens().map(t=>t.name)])] }
-  function type(a, i) {
-    if (a.role) return a.role
-    if (a.mime.startsWith('video/') || a.mime === 'image/gif') return roleMotion
-    const assigned = attachments.some(b=>b !== a && b.role === roleImage)
-    const earlier = attachments.slice(0,i).some(b=>!b.role && b.mime.startsWith('image/') && b.mime !== 'image/gif')
-    return shown.length || assigned || earlier ? '画面参考' : roleImage
-  }
+  function type(a,i){return materialRole(a,i,attachments,shown.length)}
   const portrait = name => '/api/character?name=' + encode(name)
   function enlarge(a, url, purpose) {
     const media = thumb(url,a.mime.startsWith('video/'))
@@ -318,11 +304,23 @@ export function mountComposer(host, { api, submitted }) {
     if(intent.text===prompt.value.trim())prompt.value=''
     intent=undefined
   }
-  async function recoverDiscussion(){
-    const local=await api('discussion',{action:'read',name:job})
-    if(local.status==='empty')return
+  async function recoverDiscussion(pausedStep){
+    const name=job
+    const local=await api('discussion',{action:'read',name})
+    if(name!==job||local.status==='empty')return
+    talk.restore(local,pausedStep)
+    acceptDiscussion()
+  }
+  // 外部 Agent 可在工作台打开期间接续同一讨论。制作前只读本地会话，变化时重新核对。
+  async function refreshDiscussion(snapshot){
+    if(!snapshot.discussion||snapshot.paused)return
+    const local=await api('discussion',{action:'read',name:snapshot.job})
+    if(job!==snapshot.job||local.status==='empty'||JSON.stringify(local)===JSON.stringify(talk.value))return
     talk.restore(local)
     acceptDiscussion()
+    accounts()
+    sync()
+    throw Error('讨论已更新，请核对最新回复后再生成。')
   }
   function capture(){
     const inputs=attachments.map((a,i)=>({...a,role:type(a,i)}))
@@ -345,6 +343,7 @@ export function mountComposer(host, { api, submitted }) {
     previewing=true
     warning.textContent=''
     try{
+      await refreshDiscussion(snapshot)
       const preview=await api('creation-preview',snapshot.meta)
       if(changedSince(snapshot))throw Error('素材或方案已变化，请重新点击「生成视频」核对。')
       const refreshed=style.sync(preview.settings)
@@ -354,6 +353,7 @@ export function mountComposer(host, { api, submitted }) {
     finally{previewing=false}
   }
   async function submitVideo(text,{snapshot,revision,producer}){
+    try{await refreshDiscussion(snapshot)}catch(e){warning.textContent=e.message;return}
     if(changedSince(snapshot)){
       warning.textContent='素材、角色或方案已变化，请重新点击「生成视频」核对。'
       return
@@ -408,7 +408,7 @@ export function mountComposer(host, { api, submitted }) {
     try { result=await api('jobs/deliver',formData) }
     catch (err) {
       sending = false
-      uncertain = !err.status
+      uncertain = err.submission!=='not_sent'
       if(!uncertain)pendingJob=undefined
       warning.textContent = err.message
       controls()
@@ -470,9 +470,9 @@ export function mountComposer(host, { api, submitted }) {
     intent=saved.intent
     edited=saved.edited
     production=restorePick(saved.production)
-    talk.restore(saved.discussion)
+    talk.restore(saved.discussion,saved.pausedStep)
     attachments=saved.attachments
-    if(intent||talk.waiting||talk.value&&!talk.value.key)try{await recoverDiscussion()}
+    try{await recoverDiscussion(saved.pausedStep)}
     catch(e){warning.textContent=e.message}
   }
   async function switchDraft(id,first=false){

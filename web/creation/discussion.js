@@ -19,7 +19,7 @@ export function mountDiscussion(host,{api,change,activity,restart,accountName}) 
   const action=status.querySelector('button')
   const fresh=panel.querySelector('.co-fresh')
   const alias=panel.querySelector('small')
-  let current, timer, watching=false, checking=false, issue=''
+  let current, timer, watching=false, checking=false, issue='', generation=0, heldStep
 
   function line(text,role) {
     const el=document.createElement('p')
@@ -50,15 +50,18 @@ export function mountDiscussion(host,{api,change,activity,restart,accountName}) 
   }
   function pause(){
     clearTimeout(timer)
+    generation++
+    heldStep=undefined
+    checking=false
     watching=false
   }
   async function check(){
     if(!current||checking)return
-    const name=current.name
+    const name=current.name,request=generation
     checking=true
     try{
       const result=await api('discussion',{name,action:'check'})
-      if(current?.name!==name)return
+      if(request!==generation)return
       if(result.status==='empty')throw Error('尚未找到讨论记录，确认后可新开草稿。')
       if(result.status==='pending'){
         if(watching)timer=setTimeout(check,3200)
@@ -71,11 +74,13 @@ export function mountDiscussion(host,{api,change,activity,restart,accountName}) 
       change()
       if(panel.getClientRects().length)messages.lastElementChild?.scrollIntoView({block:'nearest'})
     }catch(e){
-      if(current?.name!==name)return
+      if(request!==generation)return
       pause()
       issue=e.message
+      paintStatus()
+      change()
     }finally{
-      if(current?.name===name){
+      if(request===generation){
         checking=false
         if(current.status==='pending'){paintStatus();activity()}
       }
@@ -85,23 +90,31 @@ export function mountDiscussion(host,{api,change,activity,restart,accountName}) 
     if(await ask('放弃讨论和已编辑的制作方案？','停止本地等待，保留输入框内容和素材。原会话中的消息仍会保留。','放弃讨论',{danger:true}))restart()
   }
   action.onclick=()=>{
-    if(watching)pause()
-    else{watching=true;issue='';check()}
+    if(watching){pause();heldStep=current.turns.length}
+    else{heldStep=undefined;watching=true;issue='';check()}
     paintStatus()
-    activity()
+    change()
   }
-  function restore(result){
+  function restore(result,pausedStep){
     pause()
-    checking=false
     issue=''
     current=result
+    // 已暂停的这一轮即使有迟到回复，也要等用户点续查才进入制作要求。
+    if(result&&pausedStep>0&&pausedStep===result.turns.length)heldStep=pausedStep
+    if(heldStep&&result.status!=='pending'){
+      const turns=result.turns.slice()
+      const {text,style}=turns.at(-1)
+      turns[turns.length-1]={text,style}
+      current={...result,status:'pending',turns}
+    }
     paint()
   }
   return {
     restore,showAccount,
     get value(){return current},
     get waiting(){return current?.status==='pending'},
-    get paused(){return current?.status==='pending'&&!watching&&!checking},
+    get pausedStep(){return heldStep},
+    get paused(){return current?.status==='pending'&&!watching},
     get reply(){return current?.status==='replied'?current.turns.at(-1).reply:''},
     disable(value){fresh.disabled=value;action.disabled=value||checking&&!watching},
     async ask(body){

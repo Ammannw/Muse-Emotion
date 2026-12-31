@@ -3,7 +3,8 @@ import { existsSync,readFileSync,openAsBlob,mkdtempDisposableSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { basename,extname,join,resolve } from 'node:path'
 import { readPlan,agentForm,serverState,withWorkbench,request,run } from './muse_job.mjs'
-import { context,convertMotion,prepare,inputOf } from '../server/guide.mjs'
+import {mentions,materialRole} from '../web/creation/materials.js'
+import { context,convertMotion,prepare,inputOf,roles } from '../server/guide.mjs'
 import { annotate, detail } from '../server/projects.mjs'
 import { review } from '../server/frames.mjs'
 import { directory,jobs,stageForm } from '../server/runs.mjs'
@@ -65,10 +66,16 @@ async function main() {
     const {listDrafts,readDraft,draftFile}=await import('../server/creation/drafts.mjs')
     if(cmd==='drafts')return listDrafts(root)
     const {id,revision,form}=readDraft(root,name)
-    const {job,text,style,source,portraits,discussion,edited,uncertain,pendingJob}=form
-    const inputs=form.attachments.map(({name,mime,role,local,index},i)=>({name,mime,role,
+    const {job,text,style,source,edited,uncertain,pendingJob,pausedStep}=form
+    const {discuss}=await import('../server/creation/discussion.mjs')
+    const latest=await discuss(root,{action:'read',name:job})
+    const discussion=latest.status==='empty'?form.discussion:latest
+    const tokens=mentions(text||'',roles(root).map(c=>c.name))
+    const portraits=[...new Set([...(form.portraits||[]),...tokens.map(t=>t.name)])]
+    const inputs=form.attachments.map(({name,mime,local,index},i)=>({name,mime,
+      role:materialRole(form.attachments[i],i,form.attachments,portraits.length),
       path:local?draftFile(root,id,i,revision).path:inputOf(root,source.name,index).path}))
-    return {id,revision,job,text,style,source,portraits,inputs,uncertain,pendingJob,edited:edited?.text,
+    return {id,revision,job,text,style,source,portraits,inputs,uncertain,pendingJob,pausedStep,edited:edited?.text,
       alias:form.choice?.alias,producer:form.production?.alias,discussion:discussion&&discussionView(discussion)}
   }
   if(cmd==='plan'){

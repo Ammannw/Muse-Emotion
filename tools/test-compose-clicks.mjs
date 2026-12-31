@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -64,6 +66,10 @@ const $ = s=>page.locator(s)
 const button = name=>page.getByRole('button',{name,exact:true})
 const prompt = $('#create-prompt'), send = $('#create-send')
 const generate=$('#create-generate'), confirm=$('#confirm-generate')
+async function openConfirmation(){
+  await generate.click()
+  await $('.co-confirm[open]').waitFor()
+}
 const shot = name=>page.screenshot({path:join(target,name+'.png'),animations:'disabled'})
 const decision=$('dialog.decision')
 async function answer(label){
@@ -166,7 +172,7 @@ try {
   await reloadDraft(text)
   await $('#create-alias option:checked:has-text("重新选择")').waitFor({state:'attached'})
   assert.ok(await send.isDisabled())
-  await generate.click()
+  await openConfirmation()
   assert.ok(await confirm.isDisabled())
   await button('再改改').click()
   accounts=original
@@ -210,7 +216,7 @@ try {
   assert.equal(await prompt.inputValue(),text)
   await button('查看 背景.png · 场景参考').waitFor()
   await page.route('**/api/jobs/deliver',route=>route.abort(),{times:1})
-  await generate.click()
+  await openConfirmation()
   assert.equal(requests,0)
   await confirm.click()
   await button('清空草稿').waitFor()
@@ -229,7 +235,7 @@ try {
   assert.equal(await prompt.inputValue(),'')
   assert.equal(await $('.co-strip>div').count(),0)
   await prompt.fill('@新角色 挥手')
-  await generate.click()
+  await openConfirmation()
   await $('.co-summary:has-text("纯文字")').waitFor()
   writeFileSync(join(portraits,'新角色.png'),png)
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
@@ -242,7 +248,7 @@ try {
   await $('#create-alias').selectOption('乙组')
   await transfer('drop','背景.png')
   await transfer('paste','背景.png')
-  await generate.click()
+  await openConfirmation()
   assert.match(await $('.co-references').innerText(),/背景 \(2\)\.png/)
   assert.match(await $('.co-confirm details p').textContent(),/@Image\d+ → 背景 \(2\)\.png/)
   await shot('distinct-names')
@@ -349,7 +355,7 @@ try {
   accounts=[original[0],{alias:'乙组',id:'replacement'},{alias:'改名乙组',id:'1'}]
   await reloadDraft('')
   await $('.co-muse:has-text("抖一下")').waitFor()
-  await generate.click()
+  await openConfirmation()
   await $('.co-routing:has-text("重新选择制作账号")').waitFor()
   assert.match(await $('.co-talk h2').innerText(),/已锁定 改名乙组/)
   assert.ok(await confirm.isDisabled())
@@ -360,16 +366,16 @@ try {
   await reloadDraft('')
   await $('.co-muse:has-text("抖一下")').waitFor()
   await $('#create-style').selectOption('anime-live')
-  await generate.click()
+  await openConfirmation()
   await $('.co-review-warning:has-text("切换了画面风格")').waitFor()
   assert.match(await $('.co-confirm details').innerText(),/真实摄影/)
   assert.doesNotMatch(await $('.co-confirm details').innerText(),/夜色中的暖光/)
   await button('再改改').click()
   await $('#create-style').selectOption({label:'夜景街拍'})
-  await generate.click()
+  await openConfirmation()
   await button('再改改').click()
   assert.equal(requests,1)
-  await generate.click()
+  await openConfirmation()
   const proposal=page.getByLabel('制作要求',{exact:true})
   assert.match(await proposal.inputValue(),/耳尖先抖一下/)
   assert.equal(await $('#production-alias').inputValue(),'乙组')
@@ -382,7 +388,7 @@ try {
   await shot('confirm')
   await button('再改改').click()
   await reloadDraft('')
-  await generate.click()
+  await openConfirmation()
   assert.equal(await $('#production-free').count(),0)
   assert.match(await $('.co-confirm details p').textContent(),/^本次仅用现有免费套餐/)
   assert.equal(await proposal.inputValue(),'星豆耳尖轻抖一下，抬头微笑。')
@@ -394,7 +400,7 @@ try {
   await button('再改改').click()
   accounts=original
   await reloadDraft('',true)
-  await generate.click()
+  await openConfirmation()
   await $('.co-confirm[open] .co-routing:has-text("重新选择制作账号")').waitFor()
   assert.ok(await confirm.isDisabled())
   await $('#production-alias').selectOption('甲组')
@@ -417,7 +423,7 @@ try {
   await $('.co-notice:has-text("载入并核对")').waitFor()
   assert.equal(sends.length,0)
   assert.equal(uploads.length,0)
-  await generate.click()
+  await openConfirmation()
   const details=$('.co-confirm details')
   assert.ok(await details.evaluate(d=>d.open))
   assert.match(await $('.co-references').innerText(),/@星豆.*星豆.png.*角色人设/)
@@ -563,10 +569,21 @@ try {
   const locate=mediaTools.locate
   mediaTools.locate=async()=>null
   try{
+    await transfer('drop','缺工具.gif','image/gif')
+    await openConfirmation()
+    await confirm.click()
+    await $('.media-setup[open]').waitFor()
+    await $('.media-setup button:has-text("取消")').click()
+    await $('.co-notice:has-text("视频工具尚未就绪")').waitFor()
+    assert.ok(await prompt.isEnabled())
+    await reloadDraft('生成约 2.93 秒，按原动作换人')
+    assert.ok(await generate.isEnabled())
+    assert.equal(sends.length,1)
+    await button('移除 缺工具.gif').click()
     await transfer('drop','参考.mp4','video/mp4')
     const before=uploads.length
     await $('#create-alias').selectOption('甲组')
-    await generate.click()
+    await openConfirmation()
     await shot('short-reference-confirm')
     assert.equal(uploads.length,before)
     assert.equal(sends.length,1)
@@ -585,16 +602,31 @@ try {
     await send.click()
     assert.equal((await reply).status(),200)
     assert.equal(discussions.at(-1).id,'1')
+    // 让原会话已落盘的回复晚于用户暂停动作返回。
+    const arrived=Promise.withResolvers(),release=Promise.withResolvers()
+    await page.route('**/api/discussion',async route=>{
+      const response=await route.fetch()
+      arrived.resolve((await response.json()).status)
+      await release.promise
+      await route.fulfill({response})
+    },{times:1})
+    await page.waitForRequest(r=>r.url().endsWith('/api/discussion')&&r.postDataJSON().action==='check')
+    assert.equal(await arrived.promise,'replied')
     await button('暂停等待').click()
+    const late=page.waitForResponse(r=>r.url().endsWith('/api/discussion'))
+    release.resolve()
+    await late
     await prompt.fill('只用当前稿点头')
+    await button('续查回复').waitFor()
+    await reloadDraft('只用当前稿点头')
+    await button('续查回复').waitFor()
     assert.ok(await generate.isDisabled(),'默认名额已满')
     assert.ok(await send.isDisabled(),'待回复的讨论不能重发')
     const pool=await isolated.desk()
     await pool.configure({...pool.dispatch.settings,maxParallel:2})
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
     await $('#create-generate:enabled').waitFor()
-    await generate.click()
-    await $('.co-confirm[open]').waitFor()
+    await openConfirmation()
     assert.equal(await $('.co-confirm textarea').inputValue(),'只用当前稿点头')
     assert.match(await $('.co-routing').innerText(),/讨论.*保留/)
     assert.ok(await $('#production-alias option[value="甲组"]').isDisabled())
@@ -604,7 +636,7 @@ try {
     await button('再改改').click()
     await button('续查回复').waitFor()
     assert.equal(sends.length,2)
-    await generate.click()
+    await openConfirmation()
     await confirm.click()
     await button('暂停查询').first().waitFor()
     await $('#home').click()
@@ -621,7 +653,7 @@ try {
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
     await prompt.fill('收件后断开测试')
     await $('#create-generate:enabled').waitFor()
-    await generate.click()
+    await openConfirmation()
     let received
     await page.route('**/api/jobs/deliver',async route=>{
       const response=await route.fetch()
@@ -639,6 +671,37 @@ try {
     assert.equal(sends.length,4)
     assert.match(sends[3].text,/收件后断开测试/)
     assert.doesNotMatch(sends[3].text,/只用当前稿点头|只讨论新草稿/)
+    await pool.pause(received.name)
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+    await prompt.fill('已发出后进度写入失败')
+    await $('#create-generate:enabled').waitFor()
+    await openConfirmation()
+    const rename=fs.renameSync
+    let failedName
+    fs.renameSync=(from,to)=>{
+      if(!failedName&&String(to).endsWith('watch.json')){
+        failedName=String(to).split(/[\\/]/).at(-2)
+        throw Object.assign(Error('模拟进度盘满'),{code:'ENOSPC'})
+      }
+      return rename(from,to)
+    }
+    syncBuiltinESMExports()
+    try{
+      const failed=page.waitForResponse(r=>r.url().endsWith('/api/jobs/deliver'))
+      await confirm.click()
+      const response=await failed
+      assert.equal(response.status(),409)
+      assert.equal((await response.json()).submission,'receipt')
+    }finally{fs.renameSync=rename;syncBuiltinESMExports()}
+    assert.ok(failedName)
+    assert.equal(sends.length,5)
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+    await button('续查').first().waitFor()
+    await $('#home').click()
+    await button('续查回复').waitFor()
+    assert.equal(await prompt.inputValue(),'')
+    assert.ok(await generate.isDisabled())
+    assert.equal(sends.length,5)
     assert.match(await $('.co-messages').innerText(),/只讨论新草稿/)
     assert.deepEqual(errors,[])
   }finally{mediaTools.locate=locate}

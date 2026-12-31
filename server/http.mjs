@@ -199,15 +199,18 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
         return json(res,200,await (await get()).session(name))
       }
       if(path==='/api/jobs'||path==='/api/jobs/free'||path==='/api/jobs/deliver'){
-        const desk=await get()
-        if(submitting>=desk.dispatch.settings.maxParallel)
-          throw new VideoError(`已达到最大并行制作数（${desk.dispatch.settings.maxParallel}），请等待现有任务完成或先暂停查询`)
-        submitting++
+        let attempted,registered=false
         try{
+          const desk=await get()
+          if(submitting>=desk.dispatch.settings.maxParallel)
+            throw new VideoError(`已达到最大并行制作数（${desk.dispatch.settings.maxParallel}），请等待现有任务完成或先暂停查询`)
+          submitting++
+          registered=true
           const result=await withUpload(req,async form=>{
             if(form.get('mode')==='direct' && form.get('confirmed')!=='1')
               throw new VideoError('请先确认创作方案，再生成视频')
             desk.requireSlot()
+            attempted=form.get('name')||undefined
             const {name,plan,rollback}=await stageForm(root,form)
             try{
               // 独立路径让旧版服务明确拒绝受限请求，防止忽略新字段后按普通任务提交。
@@ -218,11 +221,26 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
                 plan.accountKey=form.get('accountKey')||undefined
                 if(Boolean(plan.alias)!==Boolean(plan.accountKey))throw new VideoError('请重新选择制作账号')
               }
+              attempted=name
               return await desk.send(name,plan)
             }catch(error){await rollback();throw error}
           })
           return json(res,202,result)
-        }finally{submitting--}
+        }catch(error){
+          // HTTP 错误也可能发生在云端收件之后。仅依据本次发包阶段与落盘回执判断。
+          let submission='not_sent'
+          if(attempted){
+            try{
+              const receipt=join(directory(root,attempted),'receipt.json')
+              if(lstatSync(receipt,{throwIfNoEntry:false}))submission='receipt'
+            }catch(cause){
+              submission='unknown'
+              httpFailure(root,req.url,cause)
+            }
+          }
+          const {status,...body}=httpFailure(root,req.url,error)
+          return json(res,status,{...body,submission})
+        }finally{if(registered)submitting--}
       }
       if(path==='/api/characters')return json(res,201,await withUpload(req,form=>addCharacter(root,form)))
       if(path==='/api/import')return json(res,201,await withUpload(req,form=>importVideo(root,form)))
