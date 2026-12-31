@@ -1,8 +1,9 @@
 # One invocation builds every edition from a single application tree.
+param([switch]$VerifyInstall)
 $ErrorActionPreference = 'Stop'
 $desktop = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $desktop
-$release = Join-Path $root 'release'
+$release = Join-Path $PSScriptRoot '.cache/next'
 . (Join-Path $desktop 'version.ps1')
 & (Join-Path $desktop 'build.ps1')
 & (Join-Path $desktop 'lzma-build.ps1')
@@ -62,5 +63,15 @@ try {
         (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($file)
     }
     [IO.File]::WriteAllLines((Join-Path $release 'SHA256SUMS.txt'),[string[]]$hashes)
-    Get-Item -LiteralPath $artifacts
 } finally { Pop-Location }
+
+if ($VerifyInstall) {
+    Push-Location -LiteralPath $root
+    try {
+        foreach ($edition in 'Lite','Standard','Full') {
+            & node tools/test-install.mjs $edition $release
+            if ($LASTEXITCODE) { throw "Installation test failed: $edition" }
+        }
+    } finally { Pop-Location }
+}
+& (Join-Path $PSScriptRoot 'finish.ps1') -Stage $release -Version $appVersion

@@ -14,7 +14,7 @@ assert.equal(process.env.MUSE_INSTALL_EDITION,undefined,'安装测试使用 MUSE
 const edition=process.argv[2] || process.env.MUSE_EDITION || 'Standard'
 assert.ok(['Lite','Standard','Full'].includes(edition))
 const bundled=edition!=='Lite'
-const setup=resolve('release/Muse-Emotion-'+appVersion+'-'+edition+'-x64.exe')
+const setup=resolve(process.argv[3]||'release','Muse-Emotion-'+appVersion+'-'+edition+'-x64.exe')
 const {createHash}=await import('node:crypto')
 const digest=createHash('sha256').update(readFileSync(setup)).digest('hex')
 console.log('Testing',edition,setup,digest)
@@ -157,6 +157,14 @@ try {
   assert.deepEqual(context.characters,[])
   assert.deepEqual(context.examples,[])
   assert.ok(context.standard && context.template)
+  assert.match(context.standard,/保留原画幅和逐帧节奏/)
+  assert.doesNotMatch(context.standard,/补边转为方形视频/)
+  const commands=agent('help').usage
+  for(const cmd of ['status','draft','discussion','diagnostics','plan','motion','import','clip','preview'])
+    assert.ok(Object.hasOwn(commands,cmd),cmd)
+  assert.deepEqual(agent('drafts').items,[])
+  for(const name of ['app.js','compose.js','creation/discussion.js','creation/materials.js'])
+    assert.deepEqual(readFileSync(join(app,'web',name)),readFileSync(resolve('web',name)),name)
   assert.ok(existsSync(join(work,'briefs')))
   const ping=run(join(bin,'python','python.exe'),['-B',join(app,'tools/session_bridge.py')],{
     input:JSON.stringify({id:1,method:'ping',params:{}})+'\n'})

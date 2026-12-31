@@ -1,7 +1,7 @@
 <div align="center">
   <img src="web/mark.svg" alt="" width="66">
   <h1>Muse Emotion</h1>
-  <p><strong>Windows x64　·　v1.0.2</strong></p>
+  <p><strong>Windows x64　·　源码候选版 1.0.3　·　下方下载为已发布的 1.0.2</strong></p>
   <p><strong><a href="https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.2/Muse-Emotion-1.0.2-Standard-x64.exe">下载标准版 · 推荐</a></strong>　·　<a href="https://github.com/Ammannw/Muse-Emotion/releases/tag/v1.0.2">全部安装包</a></p>
   <p><a href="desktop/installed.md">使用手册</a>　·　<a href="docs/build-preview.md">从源码构建</a>　·　<a href="handbook/README.md">Agent 指南</a>　·　<a href="CHANGELOG.md">版本记录</a></p>
 </div>
@@ -28,7 +28,7 @@
 
 ## 下载
 
-工作台不限制动作参考的时长或帧数。未指定片长时，默认提示词建议取接近参考视频时长的整数秒，按动作和衔接需要增减几秒。制作工具明确拒绝参数后，打开制作会话查看原因，修正素材再提交。
+1.0.3 候选版不限制动作参考的时长或帧数。下方下载的 1.0.2 仍保留旧的动作参考预检。未指定片长时，默认提示词建议取接近参考视频时长的整数秒，按动作和衔接需要增减几秒。制作工具明确拒绝参数后，打开制作会话查看原因，修正素材再提交。
 
 一般选**标准版**，自带剪辑和导出所需的媒体工具。已经安装 1.0.0 或 1.0.1 的用户，关闭工作台后运行新版安装包即可升级。
 

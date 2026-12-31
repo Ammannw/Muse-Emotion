@@ -8,7 +8,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 DESKTOP = Path(__file__).resolve().parents[1]
 SPEC = DESKTOP / "media"
 STORE = DESKTOP / "build/media-10"
-RELEASE = DESKTOP.parent / "release"
+RELEASE = DESKTOP / "installer" / ".cache" / "next"
 BASE = "https://github.com/Ammannw/Muse-Emotion/releases/download/v1.0.0/"
 SOURCE = "FFmpeg-Source.zip"
 BINARY = "FFmpeg-Windows-x64.zip"

@@ -60,6 +60,8 @@ pwsh -NoProfile -File desktop/test-window.ps1
 npm run package
 ```
 
+三个安装包先在本地暂存并核对清单。运行 `npm run package -- -VerifyInstall` 可在替换前依次做三版隔离安装验收。构建或验收失败时保留原安装包。成功后清理 `release/` 顶层版本较低的 Muse Emotion 安装包，保留升级测试所需的 `desktop/build/upgrade-from/` 和其他文件。
+
 输出位于 `release/`。Lite 可按需获取媒体工具，Standard 附带 FFmpeg 和 FFprobe，Full 内嵌同一份 Standard 和微软的 WebView2、.NET Framework 4.8 离线安装程序。完整版安装后只保留标准版大小的程序修复源。
 
 首次打包会缓存 LZMA SDK、微软安装程序，并从 1.0.0 发布页获取固定的媒体二进制和源码。分别核对摘要和微软签名。断网打包需提前准备缓存。也可将两个媒体压缩包原样放在 `desktop/build/media-10/`。自己编译请按[媒体构建说明](../desktop/media/README.md)在干净目录中构建，将五份原始压缩包和 `bin/` 放入该目录，复核后更新 `desktop/media/BINARIES.sha256`。如有改动应同步更换媒体来源、下载链接、对应源码及许可。
@@ -67,6 +69,8 @@ npm run package
 发布时把 `FFmpeg-Source.zip`、`FFmpeg-Windows-x64.zip`、`SHA256SUMS.txt` 和三个安装包放在同一发布页。禁用开发机目录、账号、缓存和创作数据作为发布输入。详见[分发说明](../THIRD_PARTY_NOTICES.md)。
 
 ## 安装验收
+
+`pwsh -NoProfile -File desktop/installer/test-finish.ps1` 使用临时目录验证旧包清理、校验失败保护和同版本重打。要验证从当前发行版升级，请在打包前把旧包放到独立的升级测试目录，使用 `MUSE_UPGRADE_FROM` 和 `MUSE_UPGRADE_DIR` 指定版本与目录。
 
 首次复测请从 [1.0.1 原始发布页](https://github.com/Ammannw/Muse-Emotion/releases/tag/v1.0.1) 下载标准版，原名放入 `desktop/build/upgrade-from/`。默认测试会在执行旧安装包前核对首次发布的 SHA-256。缓存缺失时依次查找 `release/` 和 `archive/release-snapshots/`，不会自动下载。缓存不参与打包。
 

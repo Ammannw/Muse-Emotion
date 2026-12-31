@@ -6,7 +6,7 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {chmodSync,existsSync,mkdirSync,mkdtempDisposableSync,readFileSync,readdirSync,renameSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {basename,dirname,join,resolve} from 'node:path'
+import {basename,dirname,join,relative,resolve} from 'node:path'
 
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version
 const baseline='1.0.1'
@@ -106,7 +106,11 @@ const original=readFileSync(uninstaller)
 writeFileSync(uninstaller,Buffer.concat([original,Buffer.from('\r\n# changed')]))
 run(next,app,/卸载记录/)
 writeFileSync(uninstaller,original)
-const collision=['connection/build-id.mjs','production-pool.mjs'].map(name=>join(app,'server',name)).find(file=>!existsSync(file))
+// 选用本轮实际随包分发的新增文件，旧包可能已经包含之前用来测试冲突的模块。
+const collision=['server','web'].flatMap(folder=>readdirSync(resolve(folder),{recursive:true,withFileTypes:true})
+  .filter(entry=>entry.isFile() && (folder==='server'?entry.name.endsWith('.mjs'):entry.name.endsWith('.js')))
+  .map(entry=>join(app,relative(resolve(),join(entry.parentPath,entry.name)))))
+  .find(file=>!existsSync(file))
 if(!collision)throw Error('碰撞验证需要旧包中不存在的新文件，请检查旧包版本')
 mkdirSync(dirname(collision),{recursive:true})
 writeFileSync(collision,'用户已有文件',{flag:'wx'})
@@ -169,7 +173,7 @@ assert.equal(installed(),version)
 verifyRetained()
 openWorkspace()
 account()
-if (previous==='0.9.4' || previous==='1.0.1'){
+if (['0.9.4','1.0.1','1.0.2'].includes(previous)){
   const custom=join(app,'runtime/media/user.txt')
   writeFileSync(custom,'手动存放的文件')
   retained.set(custom,'手动存放的文件')
