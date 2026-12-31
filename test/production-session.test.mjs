@@ -95,3 +95,22 @@ test('空会话、只有上传回显和错轮提示不同，不显示未经核�
     assert.equal(result.retryReason,undefined)
   }
 })
+
+test('原片先到、提交稿迟到，仅补取文字，重复核对不重写和下载视频',async()=>{
+  const {mkdtempDisposableSync,readFileSync,writeFileSync}=await import('node:fs')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'muse-proof-'))
+  const at=filename=>join(tmp.path,filename)
+  writeFileSync(at('original.mp4'),'original')
+  const file={path:'workspace/jobs/submitted_prompt.txt',name:'submitted_prompt.txt',mime:'text/plain',byteLen:5}
+  const events=[request,{...final,files:[mp4]}]
+  const calls=[]
+  const fleet={...live(...events),protocolMedia:async(_,path,mime)=>{calls.push([path,mime]);return {buffer:Buffer.from('hello')}}}
+  assert.equal((await productionSession(fleet,id,state,tmp.path)).status,'unverified')
+  Object.assign(fleet,live(...events,{...final,seq:11,files:[file]}))
+  for(let i=0;i<2;i++)assert.equal((await productionSession(fleet,id,state,tmp.path)).status,'captured')
+  assert.deepEqual(calls,[[file.path,'text/plain']])
+  assert.equal(readFileSync(at('original.mp4'),'utf8'),'original')
+  assert.equal(readFileSync(at('submitted_prompt.txt'),'utf8'),'hello')
+})

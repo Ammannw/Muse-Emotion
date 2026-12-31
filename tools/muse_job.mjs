@@ -27,7 +27,9 @@ export async function request(path, body) {
   if ((path==='/api/jobs/free'||path==='/api/jobs/deliver') && res.status===404)
     throw new VideoError('请升级并重新打开工作台，旧版不支持仅用免费额度，未自动改用普通提交')
   const data = await res.json()
-  if (!res.ok) throw new VideoError(data.error || '工作台请求失败')
+  if (!res.ok) throw Object.assign(new VideoError(data.error || '工作台请求失败'),{
+    submission:data.submission,code:data.code,status:res.status
+  })
   return data
 }
 

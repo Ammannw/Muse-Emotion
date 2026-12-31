@@ -290,3 +290,48 @@ test('多条回话中明确失败不会被后附提示词覆盖，也不误报�
   }
   assert.equal((await check(reader(request,ack,{...end,isCommentary:true},tail),account,state,'.')).status,'no_video')
 })
+
+
+test('进度更新、矛盾状态和回复示例均不表示制作失败',async()=>{
+  const busy={...reply,text:'制作状态：服务繁忙'}
+  for(const rows of [
+    [busy,{...reply,seq:3,text:'已重新提交，正在生成，请稍候'}],
+    [busy,{...reply,seq:3,text:'仍在制作',isCommentary:true}],
+    [{...busy,text:'示例如下\n~~~\n制作状态：服务繁忙\n~~~'}],
+    [{...busy,text:'制作状态：服务繁忙\n制作状态：结果未知'}],
+    [{...busy,text:'例如：\n制作状态：服务繁忙'}]
+  ])assert.deepEqual(await check(reader(request,...rows),account,{...state,replyFormat:'status-line'},'.'),{status:'no_video'})
+})
+test('同名不同路径按内容核实，原件禁止入库，多个候选只取明确选择的一项',async t=>{
+  const {productionSession}=await import('../server/production-session.mjs')
+  const {dir}=fixture(t)
+  const path=join(dir,'in.mp4')
+  writeFileSync(path,'0000ftypaaa')
+  const source={path:'input',name:'motion.mp4',mime:'video/mp4',byteLen:11}
+  const candidate={...source,path:'output'}
+  const rec={...state,accountKey:accountKey(account),inputs:[{path,name:source.name,mime:source.mime,size:11}]}
+  const calls=[]
+  const usingFiles=(files)=>({...reader({...request,files:[source]},{...reply,files,text:'请核对附件'}),protocolMedia:async(_,p)=>{
+    calls.push(p);return {buffer:Buffer.from(p==='output'?'0000ftypbbb':'0000ftypaaa')}
+  }})
+  const multiple=usingFiles([candidate,{...candidate,path:'alt'}])
+  const view=await productionSession(multiple,account,rec)
+  assert.equal(view.messages.length,2)
+  assert.equal(view.candidates.length,2)
+  assert.ok(view.warning)
+  assert.doesNotMatch(JSON.stringify(view),/output|accountKey|sessionId/)
+  await assert.rejects(check(multiple,account,rec,dir),/多个/)
+  const choice=view.candidates[0].key
+  await assert.rejects(check(usingFiles([{...candidate,path:'changed'}]),account,rec,dir,undefined,{candidate:choice}),/变化/)
+  assert.deepEqual(calls,[])
+  await assert.rejects(check(usingFiles([{...candidate,path:'alt'}]),account,rec,dir),/原始动作参考/)
+  assert.equal(existsSync(join(dir,'original.mp4')),false)
+  await check(multiple,account,rec,dir,undefined,{candidate:choice})
+  assert.deepEqual(calls,['alt','output'])
+  assert.equal((await check(usingFiles([candidate]),account,rec,dir)).status,'downloaded')
+  assert.equal(readFileSync(join(dir,'original.mp4'),'utf8'),'0000ftypbbb')
+  const conflict=await productionSession(usingFiles([source]),account,rec)
+  assert.equal(conflict.messages.length,2)
+  assert.match(conflict.warning,/母版/)
+  assert.equal(conflict.candidates.length,0)
+})

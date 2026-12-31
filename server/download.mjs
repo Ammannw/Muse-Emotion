@@ -80,7 +80,13 @@ function publish(part, dest, state, bytes, expected){
   const head=Buffer.alloc(8),fd=openSync(part,'r')
   try { readSync(fd,head) } finally { closeSync(fd) }
   if(head.toString('ascii',4)!=='ftyp'||!same(part))throw invalid()
-  if(state.inputs?.some(f=>f.mime==='video/mp4' && same(f.path)))throw new VideoError('取回的内容是原始动作参考')
+  for(const input of state.inputs||[]){
+    if(!input.mime?.startsWith('video/') || input.size!=null && input.size!==bytes)continue
+    if(!input.digest && (!input.path || !regular(input.path)))
+      throw new VideoError('旧回执的参考视频不可用，无法核对同大小回片')
+    if(input.digest ? input.digest===expected : same(input.path))
+      throw new VideoError('取回的内容是原始动作参考')
+  }
   if(regular(dest)){
     if(!same(dest))throw new VideoError('原片已存在且内容不同，停止覆盖')
   }else linkSync(part,dest)

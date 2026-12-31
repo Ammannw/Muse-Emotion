@@ -121,7 +121,7 @@ export function setupAccounts({api,refresh,node,action,icon,signal,phases,contro
     }
   }
   function lock(button,current,info) {
-    const reason=state.offline?'账号库暂不可用':info?.signingIn?'该账号正在登录':
+    const reason=state.offline?'账号库暂不可用':info?.busy?'请先暂停该账号的制作任务':info?.signingIn?'该账号正在登录':
       current&&connected()?(state.controlActive?'请先暂停查询并断开连接':'请先断开当前连接，再修改配置'):''
     button.disabled=!!reason
     button.title=reason||button.getAttribute('aria-label')||''

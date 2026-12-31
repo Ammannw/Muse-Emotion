@@ -60,10 +60,31 @@ export function optionsOf(src, raw = {}) {
         x+width>src.width || y+height>src.height) throw new VideoError('请在原片范围内按像素裁切')
   }
   if (!Array.isArray(segments) || !segments.length) throw new VideoError('请选择导出片段')
+  let elapsed=0
   const parts = segments.map((segment,i) => {
-    const {start,end,speed=1} = segment ?? {}
-    if (![start,end,speed].every(Number.isFinite) || start<0 || start>=end || end>src.duration || speed<=0)
+    let {start,end,startFrame,endFrame,speed=1} = segment ?? {}
+    const byFrame=startFrame!==undefined||endFrame!==undefined
+    if(byFrame){
+      if(start!==undefined||end!==undefined||!Number.isSafeInteger(startFrame)||!Number.isSafeInteger(endFrame)||
+         startFrame<0||startFrame>=endFrame||endFrame>src.times.length)
+        throw new VideoError('请检查第 '+(i+1)+' 段帧号，从 0 开始，结束帧不包含在选段内')
+      start=src.times[startFrame]
+      end=src.times[endFrame]??src.duration
+    }
+    if(![start,end,speed].every(Number.isFinite)||speed<=0||start< -0.5||end>src.duration+0.5)
       throw new VideoError('请检查第 '+(i+1)+' 段起止时间和播放速度')
+    start=Math.max(0,start)
+    end=Math.min(src.duration,end)
+    if(start>=end)throw new VideoError('请检查第 '+(i+1)+' 段起止时间和播放速度')
+    // 只修正按秒选段的零延时尾帧。完整帧、精确帧号和可表示的原选段均原样保留。
+    if(!byFrame&&!fps&&end<src.duration&&src.times){
+      const first=src.times.find(t=>t>=start)
+      const last=src.times.findLast(t=>t<end)
+      const tick=t=>Math.round((elapsed+(t-start)/speed)*100+1e-8)
+      if(last>first&&end-last<=0.5&&end-last<=0.5*speed&&
+         !src.times.includes(end)&&tick(end)===tick(start+last-first))end=last
+    }
+    elapsed+=(end-start)/speed
     return {start,end,speed}
   })
   const {targetKB} = raw

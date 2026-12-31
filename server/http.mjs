@@ -284,6 +284,8 @@ export async function serve({ root, open, port = 0, timing, shared=false, prewar
           case 'quota': return json(res, 200, await desk.checkQuota(data.alias))
           case 'connect': return json(res, 200, await desk.connect(data.alias))
           case 'disconnect': return json(res, 200, await desk.disconnect())
+          case 'evidence': return json(res,200,await desk.session(data.name,true))
+          case 'retrieve': return json(res,200,await desk.retrieve(data.name,data.candidate))
           case 'recover': return json(res, 200, await desk.recover(data.name))
           case 'resume': return json(res, 200, await desk.resume(data.name,data.background===true))
           case 'pause': return json(res, 200, await desk.pause(data.name))

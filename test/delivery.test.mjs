@@ -133,3 +133,53 @@ test('提交后断线保留原号，查会话不能打断重连',async t=>{
   assert.equal(desk.state().phase,'retrying')
   assert.deepEqual(sends,['0'])
 })
+
+
+test('核查繁忙、换号预热和创建会话时暂停，旧版保留且不再发送',async t=>{
+  for (const phase of ['history','warm','session']) {
+    const {desk,plan,driver,root,sends,reply}=setup(t)
+    await desk.send('old',plan)
+    reply('服务繁忙')
+    await desk.tick('poll')
+    const reached=Promise.withResolvers(),wait=Promise.withResolvers()
+    const target=phase==='warm'?driver:driver.fleet
+    const key=phase==='warm'?'warm':phase==='session'?'protocolSessions':'protocolChatHistory'
+    const before=target[key]
+    target[key]=async(...args)=>{reached.resolve();await wait.promise;return before(...args)}
+    const check=desk.tick('poll')
+    await Promise.race([reached.promise,check])
+    const pause=desk.pause('old')
+    wait.resolve()
+    const [,result]=await Promise.all([check,pause])
+    assert.equal(result.status,'paused')
+    assert.deepEqual(sends,['0'],phase)
+    assert.equal(desk.state().active,null)
+    assert.equal(detail(root,'old').project.versions.length,1)
+    assert.equal(jobs(root)[0].status,'paused')
+  }
+})
+test('核查进度不计故障，原版服务繁忙只计一次',async t=>{
+  const {desk,root,reply,plan}=setup(t)
+  const {diagnostics}=await import('../server/import.mjs')
+  await desk.send('first',plan)
+  reply('服务繁忙')
+  await desk.tick('poll')
+  assert.equal(diagnostics(root)[0].generate,0)
+  await desk.tick('poll')
+  assert.equal(diagnostics(root).find(g=>g.alias==='演示0').generate,1)
+})
+test('回执无法落盘不占用作品版本，修复目录后可用原任务名重试',async t=>{
+  const {desk,root,plan,driver,sends}=setup(t)
+  const {mkdirSync,rmdirSync}=await import('node:fs')
+  const conflict=join(root,'original','receipt.json')
+  const start=driver.fleet.protocol.ensureGroupSession
+  driver.fleet.protocol.ensureGroupSession=async(...args)=>{mkdirSync(conflict,{recursive:true});return start(...args)}
+  await assert.rejects(desk.send('original',plan),/回执/)
+  assert.deepEqual(sends,[])
+  rmdirSync(conflict)
+  assert.throws(()=>detail(root,'original'),/不存在/)
+  driver.fleet.protocol.ensureGroupSession=start
+  await desk.send('original',plan)
+  assert.equal(sends.length,1)
+  assert.equal(detail(root,'original').version.number,'V01')
+})

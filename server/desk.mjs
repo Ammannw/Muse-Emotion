@@ -369,7 +369,7 @@ export class Desk {
           progress(dir,'received','download')
         }
       }, {
-        signal,
+        signal,candidate:this.task.candidate,
         onProgress:progress=>{
           if(progress.bytes>(this.task.transfer?.bytes??0))this.failures=0
           this.task.transfer=progress
@@ -392,6 +392,7 @@ export class Desk {
       if(this.task)this.task.stop=undefined
     }
     this.seen()
+    if(this.task.pauseRequested&&result.status!=='downloaded')return {name:this.task.name,status:'paused'}
     this.task.last = result.status
     this.stage = result.status === 'downloaded' ? 'download' :
       result.status === 'unconfirmed' ? 'confirm' : 'generate'
@@ -411,13 +412,14 @@ export class Desk {
       if(!verifying) {
         this.task.verifying=retry
         this.task.last='verifying'
-        return this.record('verifying','正在核查原会话，确认是否有迟到的原片')
+        return this.record('verifying','正在核查原会话，确认是否有迟到的原片',undefined,{recordIncident:false})
       }
       if(verifying===retry){
         const old=this.selected.id
-        this.switching={name,root:delivery.root}
+        this.switching={name,root:delivery.root,dir,delivery}
         try{
           await this.complete(result.status,reason,retry)
+          if(delivery.paused||this.closing)return {name,status:'paused'}
           delivery.exclude.add(old)
           if(retry==='busy')delivery.busy=true
           const next=await retryPlan(this.root,name)
@@ -425,6 +427,7 @@ export class Desk {
           return await this.sendAttempt(next.name,next.plan,delivery)
         }catch(error){
           if(this.task)throw error
+          if(delivery.paused)return {name,status:'paused'}
           const message=(reason||'本次未取到原片')+' · '+explanation(error)
           progress(dir,result.status,'generate',message,retry)
           return {name,status:result.status,message}
@@ -464,14 +467,19 @@ export class Desk {
         else incident(dir,'connect',explanation(e),{code:e.code,operation:'gateway.connect'})
         throw e
       }
+      if(delivery?.paused||this.closing)return {name:plan.replaces||name,status:'paused'}
       this.stage = 'submit'
       let data
       try {
         const request = { ...plan, alias: this.selected.alias, deliveryRoot:delivery?.root }
         data = await submit(this.driver.fleet, this.selected.id, dir, request,
-          () => register(this.root, name, request))
+          reserve => {
+            if(delivery?.paused||this.closing)throw new VideoError('制作已暂停，未发送新版本')
+            register(this.root,name,request,reserve)
+          })
       } catch (e) {
         if (!existsSync(join(dir, 'receipt.json'))) {
+          if(delivery?.paused)return {name:plan.replaces||name,status:'paused'}
           if (!network.has(e.code)) incident(dir,'submit',explanation(e),{code:e.code,operation:'chat.send'})
           // 创建会话时登录失效，尚未写入发送回执，重选账号仍属于原版本。
           if (delivery && auth(e)) {
@@ -498,17 +506,19 @@ export class Desk {
     }
   }
 
-  session(name) {
+  session(name,promptOnly=false) {
     return this.exclusive(async()=>{
       if(this.task && this.task.name!==name)this.requireFree()
       if(this.task && this.phase!=='ready')throw new VideoError('原任务正在重连，连接恢复后可刷新会话')
-      const data=receipt(directory(this.root,name))
+      const dir=directory(this.root,name)
+      if(promptOnly&&!existsSync(join(dir,'original.mp4')))throw new VideoError('请先取回原片，再补取留稿')
+      const data=receipt(dir)
       if(!data.accountKey)throw new VideoError('旧回执缺少账号信息，无法读取制作会话')
       const account=resolveAccount(this.driver.accounts(),data)
       if(this.task && this.selected?.id!==account.id)throw new VideoError('账号与任务不匹配')
       this.touch()
       await this.select(account)
-      return productionSession(this.driver.fleet,account.id,data)
+      return productionSession(this.driver.fleet,account.id,data,promptOnly?dir:undefined)
     })
   }
 
@@ -526,14 +536,23 @@ export class Desk {
     return this.exclusive(()=>this.follow(name,undefined,undefined,background))
   }
 
-  async follow(name,delivery,verifying,background=false) {
+  retrieve(name,candidate) {
+    return this.exclusive(()=>{
+      this.requireFree()
+      if(existsSync(join(directory(this.root,name),'original.mp4')))throw new VideoError('已有原片，请先核对当前版本')
+      if(typeof candidate!=='string'||!candidate)throw new VideoError('请先查看制作会话并选择候选附件')
+      return this.follow(name,undefined,undefined,false,candidate)
+    })
+  }
+
+  async follow(name,delivery,verifying,background=false,candidate) {
     if (this.task?.name !== name) {
       this.requireFree()
       const dir = directory(this.root, name)
       const data = receipt(dir)
       const account = resolveAccount(this.driver.accounts(), data)
       this.requireAvailable(account.alias)
-      this.task = { name, dir, data, delivery, verifying }
+      this.task = { name, dir, data, delivery, verifying, candidate }
       this.stage = 'connect'
       try { await this.select(account) }
       catch (e) { return this.lost(e) }
@@ -550,9 +569,22 @@ export class Desk {
   }
 
   pause(name) {
-    if(this.task?.name===name && this.stage==='download')this.task.stop?.abort()
+    // 先同步标记，队列随后落盘。核查、换号预热及建会话期间都能阻止下一次发送。
+    const target=this.task?.name===name?this.task:this.switching?.name===name?this.switching:null
+    if(target){
+      target.pauseRequested=true
+      if(target.delivery)target.delivery.paused=true
+      if(this.stage==='download')target.stop?.abort()
+    }
     return this.exclusive(() => {
-      if (!this.task || this.task.name !== name) throw new VideoError('该任务当前没有在查询')
+      if(target?.delivery?.paused&&!this.task&&this.switching===undefined){
+        const status=detail(this.root,name).version.status
+        if(status==='downloaded')return {name,status}
+        progress(target.dir,'paused','generate','已暂停自动制作')
+        return {name,status:'paused'}
+      }
+      if(!this.task || (this.task.name!==name && (!target?.delivery||this.task.delivery!==target.delivery)))
+        throw new VideoError('该任务当前没有在查询')
       return this.record('paused','已手动暂停本机查询',undefined,{recordIncident:false})
     })
   }

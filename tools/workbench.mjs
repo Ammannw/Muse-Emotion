@@ -23,9 +23,9 @@ function usage({alias,quota:q,needsLogin,busy,signingIn},live=false) {
     extraLabel:q?.extraLabel,error:q?.error||undefined}
 }
 const commands={
-  help:'',env:'[install | use 目录 | auto]',context:'[任务名]',status:'',diagnostics:'',
+  help:'',env:'[install | use 目录 | auto]',context:'[任务名]',status:'',diagnostics:'[任务名]',
   accounts:'',quota:'账号别名',drafts:'',draft:'草稿ID',discussion:'讨论名 [check | send 文字清单.json]',
-  plan:'制作清单.json',submit:'新任务名 制作清单.json',inspect:'任务名',session:'任务名',
+  plan:'制作清单.json',submit:'新任务名 制作清单.json',inspect:'任务名',session:'任务名',retrieve:'任务名 候选附件key',evidence:'任务名',
   pause:'任务名',resume:'任务名',recover:'任务名',motion:'输入.gif 输出.mp4',import:'本地视频',
   clip:'任务名',preview:'任务名 [剪辑.json]',review:'任务名',report:'任务名 报告文件',
   feedback:'任务名 文字 [范围] [秒数]',export:'任务名 [剪辑.json]',adopt:'任务名 导出序号'
@@ -57,6 +57,26 @@ async function main() {
     return {running:true,phase:state.phase,issue:state.issue,active:state.active,...tasks(state),jobs:state.jobs,usage:state.accountInfo?.map(item=>usage(item))}
   }
   if(cmd==='diagnostics'){
+    if(name){
+      const {taskDiagnostics}=await import('../server/diagnostics.mjs')
+      const row=jobs(root).find(item=>item.name===name)
+      const dir=directory(root,name)
+      const receiptExists=existsSync(join(dir,'receipt.json'))
+      const info=row&&row.status!=='invalid'?detail(root,name):undefined
+      const nextActions=[]
+      if(info?.version.hasVideo){
+        nextActions.push('review','clip')
+        if(info.hasReceipt&&!info.actual)nextActions.push('evidence')
+      }
+      else if(info?.hasReceipt){
+        nextActions.push('session')
+        if(!row.tracking)nextActions.push('resume')
+        if(info.canRecover)nextActions.push('recover')
+      }
+      return {name,status:row?.status??(receiptExists?'invalid':'unrecorded'),receiptExists,
+        tracking:row?.tracking??null,stage:row?.stage,message:row?.message,checked:row?.checked,
+        canRecover:!!info?.canRecover,nextActions,...taskDiagnostics(dir)}
+    }
     const {diagnostics}=await import('../server/import.mjs')
     const {recentFailures}=await import('../server/diagnostics.mjs')
     const warnings=[]
@@ -156,6 +176,20 @@ async function main() {
       const {url,...result}=await preview(root,name,arg?JSON.parse(read(arg)):{})
       return {...result,path:previewFile(root,name,new URLSearchParams(url.split('?')[1]).get('key'))}
     }
+    case 'evidence': {
+      if(!existsSync(join(dir,'original.mp4')))throw new VideoError('请先取回原片，再补取留稿')
+      const state=await serverState()
+      return withWorkbench(state,()=>request('/api/control',{action:'evidence',name}))
+    }
+    case 'retrieve': {
+      if(!arg)throw new VideoError('请用 session 查看候选附件，再提供对应的 key')
+      const state=await serverState()
+      return withWorkbench(state,async()=>{
+        const result=await request('/api/control',{action:'retrieve',name,candidate:arg})
+        if(result.status!=='downloaded')process.exitCode=1
+        return {...result,next:result.status==='downloaded'?'review':'diagnostics'}
+      })
+    }
     case 'session': {
       const state=await serverState()
       return withWorkbench(state,()=>request('/api/production-session',{name}))
@@ -181,6 +215,10 @@ async function main() {
 }
 try {console.log(JSON.stringify(await main(),null,['submit','recover','resume'].includes(cmd)?0:2))}
 catch(e) {
-  console.error(e.code==='ENOENT' ? '输入文件不存在' : e instanceof SyntaxError ? 'JSON 格式错误' : explanation(e))
+  const error=e.code==='ENOENT'?'输入文件不存在':e instanceof SyntaxError?'JSON 格式错误':explanation(e)
+  if(['submit','recover','retrieve','resume'].includes(cmd)){
+    const submission=['not_sent','receipt'].includes(e.submission)?e.submission:'unknown'
+    console.error(JSON.stringify({error,action:cmd,name,submission,code:e.code,next:'diagnostics'}))
+  }else console.error(error)
   process.exitCode=1
 }

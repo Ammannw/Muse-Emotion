@@ -56,7 +56,7 @@ export async function preview(root,name,options) {
   let result
   try {
     const src=await entry.meta
-    entry.meta={width:src.width,height:src.height,duration:src.duration}
+    entry.meta=src
     entry.request=optionsOf(src,options)
     entry.ready=encode(file,entry.path,entry.request,src).then(output=>{
       if(entry.version!==versionOf(file))throw new VideoError('原片已变化，请重新打开剪辑器')

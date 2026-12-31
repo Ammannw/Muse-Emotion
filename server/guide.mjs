@@ -12,7 +12,7 @@ import { directory } from './runs.mjs'
 import { styles,guidance,template as stageTemplate } from './creation/styles.mjs'
 
 const base = fileURLToPath(new URL('..',import.meta.url))
-export const rule = '2026-12-31.1'
+export const rule = '2026-12-31.2'
 const freeOnlyNotice = '本次仅用现有免费套餐基础额度。不得付费、使用额外额度或开通订阅，若需要则停止并说明。\n'
 const read = file => readFileSync(join(base,file),'utf8').trim()
 const mime = { '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':'image/png', '.webp':'image/webp' }

@@ -308,3 +308,33 @@ test('Agent 讨论发送绑定首次选择，续查不重发，暂停仅限指�
   assert.equal((await cli('discussion','idea','check')).turns[0].reply,'轻点头')
   assert.deepEqual(await cli('pause','b'),{name:'b',status:'paused'})
 })
+
+test('Agent 单任务诊断、指定候选和发送结果能独立核对',async t=>{
+  const {root,run}=isolatedCli(t)
+  const init=`
+    process.chdir=()=>{}
+    globalThis.fetch=async(url,{headers,body})=>{
+      if(url.endsWith('/api/identity'))return Response.json({app:'muse-video',workspace:headers['X-Muse-Workspace'],
+        version:'${version}',buildId:'${buildId}',store:(await import('${new URL('../server/connection/endpoint.mjs',import.meta.url).href}')).workspaceId(process.env.MUSE_VIDEO_ACCOUNTS)})
+      if(url.endsWith('/api/state'))return Response.json({accounts:['甲'],accountInfo:[{alias:'甲',key:'hidden-key'}],activeTasks:['a','b']})
+      if(url.endsWith('/api/jobs/deliver'))return Response.json({error:'进度保存失败',submission:'receipt'},{status:409})
+      if(url.endsWith('/api/control')&&JSON.parse(body).candidate==='chosen'&&JSON.parse(body).action==='retrieve')
+        return Response.json({name:'existing',status:'downloaded'})
+      throw Error('unexpected request')
+    }`
+  const cli=async(...args)=>JSON.parse((await run('workbench.mjs',args,init)).stdout)
+  const {mkdirSync}=await import('node:fs')
+  const folder=join(root,'runs','existing')
+  mkdirSync(folder,{recursive:true})
+  writeFileSync(join(folder,'receipt.json'),JSON.stringify({sessionId:'hidden',marker:'hidden',baseline:0,accountKey:'hidden'}))
+  writeFileSync(join(folder,'issues.jsonl'),JSON.stringify({at:new Date().toISOString(),stage:'check',operation:'chat.history',code:'TIMEOUT',reason:'hidden'})+'\nbad')
+  const detail=await cli('diagnostics','existing')
+  assert.equal(detail.receiptExists,true)
+  assert.equal(detail.issues[0].operation,'chat.history')
+  assert.equal(detail.warnings.length,1)
+  assert.doesNotMatch(JSON.stringify(detail),/hidden/)
+  assert.equal((await cli('retrieve','existing','chosen')).status,'downloaded')
+  writeFileSync(join(root,'plan.json'),JSON.stringify({title:'演示',prompt:'prompt.txt',request:'试验',inputs:[]}))
+  writeFileSync(join(root,'prompt.txt'),'点头')
+  await assert.rejects(cli('submit','other','plan.json'),e=>JSON.parse(e.stderr.trim().split('\n').at(-1)).submission==='receipt')
+})

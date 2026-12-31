@@ -88,6 +88,7 @@ function failureMetadata(error, context={}) {
 }
 
 function expected(error) {
+  if (error?.code === 'GATEWAY_ERROR') return 'Muse 网关未完成请求，请核对原账号和会话后重试'
   if (error?.code === 'DOWNLOAD_IDLE') return '下载超时，60 秒未收到新数据'
   if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return '操作已取消'
   if (error && authExpired(error)) return '登录已失效，请在账号页重新登录'
@@ -129,7 +130,7 @@ export function reportFailure(root,scene,error,context={}) {
   if (business && !cause) return error.message
   const known = expected(cause)
   const tracking=scene==='tracking' && context.operation
-  if (known && !tracking && !network.has(cause?.code)) return business ? error.message : known
+  if (known && !tracking && !network.has(cause?.code) && cause?.code!=='GATEWAY_ERROR') return business ? error.message : known
   const kind = known ? 'connection' : reason(cause)
   const message = business ? error.message : known ?? messageFor(scene,kind)
   try {
@@ -194,4 +195,26 @@ export function recentFailures(root) {
   const latest = rows.slice(0,20)
   if (damaged) latest.push({at:null,scene:'本地诊断',kind:'记录异常',message:'部分诊断记录损坏或无法读取，请检查 runs 目录'})
   return latest
+}
+
+// 单任务诊断只读本次目录。旧记录没有操作码时仍保留时间和阶段。
+export function taskDiagnostics(dir){
+  const issues=[],warnings=[]
+  let lines
+  try{lines=readFileSync(join(dir,'issues.jsonl'),'utf8').split(/\r?\n/)}
+  catch(error){
+    if(error.code==='ENOENT')return {issues,warnings}
+    throw new VideoError('无法读取此任务的故障记录',{cause:error})
+  }
+  for(const [index,line] of lines.entries()){
+    if(!line.trim())continue
+    try{
+      const item=JSON.parse(line)
+      if(!safeField(item.stage)||new Date(item.at).toISOString()!==item.at)throw Error('invalid')
+      const {at,stage,code,operation,retryAttempt}=item
+      issues.push({at,stage,code:safeField(code),operation:safeField(operation),
+        retryAttempt:Number.isSafeInteger(retryAttempt)?retryAttempt:undefined})
+    }catch{warnings.push('第 '+(index+1)+' 行故障记录格式异常')}
+  }
+  return {issues,warnings}
 }

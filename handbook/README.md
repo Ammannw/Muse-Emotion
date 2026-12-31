@@ -13,7 +13,9 @@
 | 要做的事 | 在 agent.cmd 后输入 | 效果 |
 | --- | --- | --- |
 | 查制作进度 | `status` | 查看任务、占用账号、重连和取片阶段。后台关闭时只读本地记录 |
-| 排查故障 | `diagnostics` | 读取本机故障记录和作品检查结果 |
+| 排查故障 | `diagnostics [任务名]` | 不带任务名时查看全局汇总。指定任务时离线查看回执、进度、故障及下一步操作 |
+| 核对回片 | `session 任务名`、`retrieve 任务名 候选key` | 联网只查原会话。多份回片时核对 `candidates`，按所选条目的 `key` 取回，附件变化时重新选择 |
+| 补取留稿 | `evidence 任务名` | 原片先到、提示词后到时，仅下载原会话内的制作稿附件，保留已核实内容 |
 | 接手草稿 | `drafts`、`draft 草稿ID` | 读取文字、风格、角色、讨论、素材用途和附件路径。附件随草稿更新，需长期保留时另存副本 |
 | 查看讨论 | `discussion 讨论名` | 只读本地记录。工作台草稿的讨论名是 `draft` 返回的 `job` |
 | 续查或讨论 | `discussion 讨论名 check`、`discussion 讨论名 send 文字清单.json` | 联网查原回复或发送一轮文字，可能使用聊天额度。讨论不会上传素材 |
@@ -89,6 +91,8 @@ node tools/workbench.mjs inspect gesture-a
 
 ## 3. 提交或恢复
 
+`submit` 异常退出时读取标准错误的最后一行 JSON。`submission` 为 `receipt` 表示存在回执，`not_sent` 表示后台确认本次未发出，`unknown` 表示需要核查。`diagnostics 任务名` 报告 `unrecorded` 仅说明本地未找到记录。用 `inspect` 和 `session` 确认原任务后再决定下一步。暂停会阻止尚未发出的自动换号制作，发出的请求仍可能在云端完成。
+
 核对清单和附件，使用新任务名提交一次。进度写到标准错误流，最后一行标准输出是 JSON 结果。若工作台另开版本，接下来的 inspect、审片、报告和导出都用**返回的 name**，不要一直使用起初的任务名。
 
 ```powershell
@@ -130,6 +134,8 @@ node tools/workbench.mjs review gesture-a
 node tools/workbench.mjs report gesture-a briefs/gesture-a-review.md
 node tools/workbench.mjs export gesture-a
 ```
+
+`preview` 和 `export` 支持按帧或按秒选段。`{"segments":[{"startFrame":0,"endFrame":72,"speed":1}]}` 选中第 0 至 71 帧。帧号从零开始，结束帧不包含在内，同一段只用一种单位。按秒给出的起点或终点越出原片不超过 0.5 秒时贴到片头或片尾。片尾多出 GIF 无法表示的零延时残帧时，优先对齐原帧边界。按 `options.segments` 和实际回读的 `duration` 核对导出结果。
 
 直接运行上面的默认导出命令，得到全段、原速、长边 320 像素、跟随原片帧率、无限循环的通用版本。**手绘角色配实景**优先使用下方带 `preset` 的参数文件，关闭抖色以减少脸部色点。背景渐变有色带时可指定 `"dither": "sierra2_4a"` 再做对照。同一份原片可以多次本地导出。指定预设、裁去片尾空等或改变节奏时，使用 `node tools/workbench.mjs export gesture-a briefs/gesture-a-cut.json`。以下参数以秒为单位，按实际原片时长调整。每个区间的结束时间必须大于开始时间，`speed` 为播放倍速。
 

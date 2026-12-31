@@ -19,7 +19,7 @@ function version(name,status,root){
 }
 const first=version('first','failed')
 first.message='Muse 返回服务繁忙，未收到 MP4'
-let active=null,reads=0,transfer,taskLimit=1
+let active=null,reads=0,transfer,taskLimit=1,choose=false
 const controls=[],errors=[]
 const app=await serve({root:join(tmp.path,'runs'),open:async()=>({accounts:()=>[],async close(){}})})
 const browser=await chromium.launch({channel:'msedge',headless:true})
@@ -51,6 +51,9 @@ try{
     }
     if(pathname==='/api/production-session'){
       assert.equal(req.postDataJSON().name,'first')
+      if(choose)return reply({matched:false,warning:'有多个候选视频，请核对后选择',candidates:[
+        {name:'镜头一.mp4',key:'one',byteLen:2000000},{name:'镜头二.mp4',key:'two',byteLen:2400000}],
+        messages:[{role:'assistant',text:'两条均已附回'}]})
       if(++reads===1)return route.fulfill({status:409,json:{error:'原账号暂时无法连接'}})
       return reply({matched:true,hasVideo:false,messages:[
         {role:'user',text:'请制作四秒的短片。\n镜头固定在电梯口。',files:[{name:'角色设定.png',mime:'image/png',byteLen:2048}]},
@@ -60,6 +63,12 @@ try{
     }
     if(pathname==='/api/control'){
       const {action,name}=req.postDataJSON()
+      if(action==='retrieve'){
+        assert.equal(req.postDataJSON().candidate,'two')
+        assert.equal(name,'first')
+        choose=false
+        return reply({name,status:'downloaded'})
+      }
       controls.push({action,name})
       if(action==='recover'){
         active='second'
@@ -126,6 +135,13 @@ try{
   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='续查'&&!b.disabled))
   assert.ok(await btn('续查').isEnabled())
   await shot('parallel-resume')
+  choose=true
+  await btn('制作会话').click()
+  await session.getByText('两条均已附回').waitFor()
+  await shot('session-candidates')
+  await session.getByRole('button',{name:/取回 2/}).click()
+  await session.waitFor({state:'detached'})
+  assert.equal(choose,false)
   await $('#tasks').click()
   active=null
   version('local','unsent')

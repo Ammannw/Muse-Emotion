@@ -1,5 +1,6 @@
+import {candidateButtons} from './candidates.js'
 // 会话属于一次制作。刷新只读，绝不从对话文本推断能否再次提交。
-export function sessionViewer({api,node,action}) {
+export function sessionViewer({api,node,action,received}) {
   let current
   function update(name,resume,revise){
     if(!current)return
@@ -68,12 +69,16 @@ export function sessionViewer({api,node,action}) {
       status.className=''
       status.textContent='正在读取原会话…'
       try{
-        const {messages,warning,matched,hasVideo}=await api('production-session',{name:v.name})
+        const {messages,warning,matched,hasVideo,candidates=[]}=await api('production-session',{name:v.name})
         if(!dialog.open)return
         const expanded=content.querySelector('details')?.open
         content.replaceChildren(...messages.map(message))
         if(expanded&&content.querySelector('details'))content.querySelector('details').open=true
         if(!messages.some(m=>m.role==='assistant'))content.append(node('p','session-empty',matched?'尚未收到回复':'未找到本次制作消息'))
+        if(warning&&candidates.length&&!v.hasVideo){
+          content.append(candidateButtons({node,action,api,candidates,name:v.name,dialog,reload,status,received}))
+          title.querySelector('small').textContent='仅取回已有附件'
+        }else title.querySelector('small').textContent='只读'
         status.className=warning?'session-warning':''
         status.textContent=warning||(hasVideo?'已找到视频附件':'')
       }catch(e){

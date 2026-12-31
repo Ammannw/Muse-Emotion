@@ -95,8 +95,9 @@ function renderTaskList() {
         (task.issue || (task.phase === 'retrying' ? '正在重连' : '正在跟踪原会话'))))
     const pause = action('暂停查询','task-pause-'+task.name,async button=>{
       button.disabled=true
+      button.textContent='暂停中…'
       try { await api('control',{action:'pause',name:task.name}); await refresh() }
-      catch(error) { showProblem(error.message); button.disabled=false }
+      catch(error) { showProblem(error.message); button.disabled=false;button.textContent='暂停查询' }
     })
     row.append(copy,pause)
     items.append(row)
@@ -173,7 +174,10 @@ $('.settings-tabs').onclick=e=>{
   for(const panel of document.querySelectorAll('[data-pane]'))panel.hidden=panel.dataset.pane!==tab.dataset.setting
 }
 let selected, selectedState, following, detailSeq = 0
-const session=sessionViewer({api,node,action})
+const session=sessionViewer({api,node,action,received:async name=>{
+  await refresh()
+  if(selected===name)await openVersion(name,{follow:null})
+}})
 function versionState(project,v){
   return JSON.stringify([v.status,v.message,state?.activeTasks,slotAvailable(),project.versions.map(item=>[item.name,item.status])])
 }

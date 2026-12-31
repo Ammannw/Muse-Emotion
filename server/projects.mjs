@@ -277,7 +277,7 @@ function writeDocument(dir,project){
 }
 
 // 只在收到用户的实际制作、导入或归档操作时写入工程。旧作品浏览时不搬文件。
-export function register(root, name, plan) {
+export function register(root, name, plan, reserve) {
   directory(root,name)
   const {groups:list,names} = scanCatalog(root)
   if (names.has(name)) throw new VideoError('该任务名已使用，请续查或新建版本')
@@ -297,6 +297,7 @@ export function register(root, name, plan) {
   for (const f of plan.inputs || []) {
     if (!existsSync(f.path)) throw new VideoError('参考素材不存在，请先修正清单')
   }
+  reserve?.()
   mkdirSync(dir, { recursive:true })
   const version = { name, number, deliveryRoot:plan.deliveryRoot, started:now(), mode:plan.mode || 'agent',
     parent:plan.parent, label:plan.label, request:plan.request || script, creative:plan.creative, rule:plan.rule, freeOnly:plan.freeOnly||undefined,

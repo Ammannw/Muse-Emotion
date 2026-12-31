@@ -26,28 +26,36 @@ export function retryReasonFor({request,replies,file},events) {
       (final.eventName && final.eventName!=='message.assistant')) return
   const body=final.text.trim()
   if(rejected(body))return
-  const lines=Array.from(body.matchAll(new RegExp(statusLine,'gm')))
-  if (lines.length!==1) return
-  // 围栏中的示例仍供查阅，不能据此重投。
-  const prefix=body.slice(0,lines[0].index)
-  if ((prefix.match(/^ *(?:\x60{3,}|~{3,})/gm)?.length??0)%2) return
-  const label=lines[0][1].trim()
+  const label=conclusion(body)
   if (label==='服务繁忙') return 'busy'
   if (label==='额度用尽') return 'exhausted'
+}
+
+const progressing=text=>/(?:^|[。！？；，,;!\n])\s*(?:本次|本轮|当前|现在|视频|任务)?(?:已重新提交|仍在(?:制作|生成)|正在(?:制作|生成)|生成中)/.test(text)
+function conclusion(body){
+  const lines=Array.from(body.matchAll(new RegExp(statusLine,'gm')))
+  if(lines.length!==1||progressing(body))return
+  const prefix=body.slice(0,lines[0].index)
+  if((prefix.match(/^ *(?:\x60{3,}|~{3,})/gm)?.length??0)%2 ||
+     /(?:示例|例如|举例|示范|格式如下|举个例子)[^。\n]*\s*$/u.test(prefix))return
+  return lines[0][1].trim()
 }
 
 export function replyStatus(replies,stage,format='legacy') {
   if (!replies.length) return 'received'
   for (let i=replies.length-1;i>=0;i--) {
     const reply=replies[i]
-    if(reply.isCommentary||reply.isFinalReply===false||!reply.text?.trim())continue
+    if(!reply.text?.trim())continue
     const text=reply.text.trim()
+    if(progressing(text))return 'no_video'
+    if(reply.isCommentary||reply.isFinalReply===false||(reply.eventName&&reply.eventName!=='message.assistant'))continue
     if(rejected(text)){
       const motion=/(?<!\d)96\s*(?:帧|frames)/i.test(text)
       stage('generate',motion?'Muse 参数校验未通过，本次工具提到 96 帧，请按制作会话中的实际要求调整素材，勿原样重投':'Muse 参数校验未通过，请查看制作会话并修正输入，勿原样重投')
       return 'failed'
     }
-    const label=statusLine.exec(text)?.[1].trim()
+    const label=conclusion(text)
+    if(!label&&statusLine.test(text))return 'no_video'
     const status=results.get(label)
     if(status) {
       stage('generate','Muse 返回'+label+'，未收到 MP4')

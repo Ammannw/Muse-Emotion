@@ -1,6 +1,6 @@
 import { replyStatus, retryReasonFor } from './creation/outcome.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { capturePrompt } from './evidence.mjs'
 import { downloadVideo } from './download.mjs'
@@ -61,14 +61,29 @@ export async function submit(fleet, id, dir, plan, archive) {
     try { upload = await fleet.uploads.saveBuffer(name, mime, bytes) }
     catch (cause) { throw new VideoError('素材暂存失败，请检查文件和本地空间', { cause }) }
     attachmentIds.push(upload.id)
-    state.inputs.push({ path, name, mime, size: bytes.length })
+    state.inputs.push({ path, name, mime, size: bytes.length,
+      ...(mime.startsWith('video/') && {digest:createHash('sha256').update(bytes).digest('hex')}) })
   }
   Object.assign(state, await startVideoSession(fleet, id, state.title))
-  archive?.()
-  local('无法写入回执，已停止发包，请检查目录或已有回执', () => {
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(receipt, JSON.stringify(state, null, 2), { flag: 'wx', flush: true })
+  // 先完整写好回执，在作品登记前排他发布。登记失败时仅撤销自己尚未发送的回执。
+  const temp=receipt+'.'+marker
+  let owned=false
+  const reserve=()=>local('无法写入回执，已停止发包，请检查目录或已有回执',()=>{
+    mkdirSync(dir,{recursive:true})
+    try {
+      writeFileSync(temp,JSON.stringify(state,null,2),{flag:'wx',flush:true})
+      linkSync(temp,receipt)
+      owned=true
+    }finally{if(existsSync(temp))unlinkSync(temp)}
   })
+  try {
+    if(archive)archive(reserve)
+    else reserve()
+    if(!owned)throw new VideoError('回执未登记，已停止发包')
+  }catch(error){
+    if(owned)unlinkSync(receipt)
+    throw error
+  }
   const text = '制作编号 ' + marker + '（编号不入画，相同编号只制作一次）。\n' + script
   const result = await fleet.sendProtocolChat(id, { text, attachmentIds, sessionId: state.sessionId })
   if (!result.sent || (result.sessionId && result.sessionId !== state.sessionId))
@@ -77,7 +92,7 @@ export async function submit(fleet, id, dir, plan, archive) {
 }
 
 // 只认本轮用户消息之后、下一轮用户消息之前的回片。歧义交给人核对。
-export function matchTurn(events, state) {
+export function readTurn(events, state) {
   const users = events.filter(e => e.role === 'user' && e.seq > state.baseline && typeof e.text==='string' && e.text.includes(state.marker))
   if (users.length > 1) throw new VideoError('同一编号出现多次，需核对会话')
   if (!users.length) return null
@@ -97,15 +112,35 @@ export function matchTurn(events, state) {
     }
     if (files.length) throw new VideoError('已看到消息，附件数量与发包记录不符')
   }
-  const paths = new Map()
-  for (const e of replies) for (const f of e.files) {
-    if (f.mime !== 'video/mp4' && !/\.mp4$/i.test(f.name)) continue
-    if (!f.path || request.files.some(r => r.name === f.name || r.path === f.path))
-      throw new VideoError('附件疑似回传了母版，请核对')
-    paths.set(f.path, f)
+  const paths=new Map()
+  let warning
+  for(const e of replies)for(const f of e.files){
+    if(f.mime!=='video/mp4'&&!/\.mp4$/i.test(f.name))continue
+    if(typeof f.path!=='string'||!f.path.trim()){
+      warning='附件缺少取片地址，请核对制作会话'
+      continue
+    }
+    if(request.files.some(r=>r.path===f.path)){
+      warning='附件疑似回传了母版，请核对'
+      continue
+    }
+    const key=createHash('sha256').update(JSON.stringify([state.marker,f.path,f.name,f.byteLen])).digest('hex')
+    paths.set(f.path,{key,file:f})
   }
-  if (paths.size > 1) throw new VideoError('有多个候选视频，请核对后选择')
-  return { request, replies, file: [...paths.values()][0] }
+  const candidates=[...paths.values()]
+  if(candidates.length>1)warning='有多个候选视频，请核对后选择'
+  return {request,replies,candidates,warning,file:warning?undefined:candidates[0]?.file}
+}
+
+export function matchTurn(events,state,candidate){
+  const turn=readTurn(events,state)
+  if(candidate!==undefined){
+    const choice=turn?.candidates.find(c=>c.key===candidate)
+    if(!choice)throw new VideoError('候选附件已变化，请刷新制作会话后再选择')
+    return {...turn,file:choice.file}
+  }
+  if(turn?.warning)throw new VideoError(turn.warning)
+  return turn
 }
 
 export async function check(fleet, id, state, dir, stage = () => {}, transfer) {
@@ -114,7 +149,7 @@ export async function check(fleet, id, state, dir, stage = () => {}, transfer) {
   if (!state.sessionId || !state.marker || !Number.isInteger(state.baseline))
     throw new VideoError('回执缺少会话或制作编号，不能确认本轮结果')
   const { events } = await historySince(fleet, id, state.sessionId, state.baseline, 100)
-  const turn = matchTurn(events, state)
+  const turn = matchTurn(events, state, transfer?.candidate)
   if (!turn) return { status: 'unconfirmed' }
   const { replies, file } = turn
   if (!file) {

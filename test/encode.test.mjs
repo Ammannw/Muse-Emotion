@@ -120,3 +120,23 @@ test('极小目标达不到时保留正常尺寸并如实反馈，不删除原�
   assert.equal(result.frames,96)
   assert.equal(result.bytes,statSync(dest).size)
 })
+
+
+test('秒数只容忍半秒内的片尾误差，读回与落档使用实际边界',async t=>{
+  for(const end of [2.9167,2.92,4.5]){
+    const r=await encode(source,output(t),{size:90,segments:[{start:0,end}]})
+    assert.equal(r.frames,end>4?96:70)
+    assert.ok(Math.abs(r.duration-end)<=0.5)
+    assert.equal(r.options.segments[0].end,end>4?4:70/24)
+  }
+  await assert.rejects(encode(source,output(t),{segments:[{start:0,end:4.51}]}),/起止时间/)
+})
+test('帧号从零起、终点不含该帧，兼容分段变速与可变帧率',async t=>{
+  const r=await encode(source,output(t),{size:90,segments:[{startFrame:0,endFrame:12,speed:2},{startFrame:90,endFrame:96}]})
+  assert.deepEqual([r.frames,r.duration],[18,0.5])
+  const src={duration:1,times:[0,0.04,0.28,0.45]}
+  assert.deepEqual(optionsOf(src,{segments:[{startFrame:1,endFrame:3}]}).segments,[{start:0.04,end:0.45,speed:1}])
+  for(const bad of [{startFrame:1,endFrame:5},{startFrame:2,endFrame:1},{startFrame:1,end:1}]){
+    assert.throws(()=>optionsOf(src,{segments:[bad]}),VideoError)
+  }
+})

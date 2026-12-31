@@ -9,8 +9,8 @@ import {tmpdir} from 'node:os'
 import {basename,dirname,join,relative,resolve} from 'node:path'
 
 const version=JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version
-const baseline='1.0.1'
-const originalDigest='33156be33577a1bb2b6e63e7bf9cc97b2dfc7e9792080035b4c6ce6ae0771d93'
+const baseline='1.0.3'
+const originalDigest='cb3799576bc6ef57a7c5cd97edc92a5ffa5cb38316652eae6d2206b8c319c901'
 const installer=(v,edition='Setup')=>{
   const name='Muse-Emotion-'+v+'-'+edition+'-x64.exe'
   if(v===version)return resolve('release',name)
@@ -29,8 +29,8 @@ const installer=(v,edition='Setup')=>{
 const previous=process.env.MUSE_UPGRADE_FROM || baseline
 const old=installer(previous,previous.startsWith('0.')?'Setup':'Standard'),next=installer(version,'Standard')
 if(!existsSync(old))throw Error('缺少旧安装包 '+basename(old)+'。请按 docs/build-preview.md 准备，或设置 MUSE_UPGRADE_DIR')
-if(previous===baseline && !process.env.MUSE_UPGRADE_DIR)
-  assert.equal(createHash('sha256').update(readFileSync(old)).digest('hex'),originalDigest,'旧包与首次发布的 1.0.1 标准版不符')
+if(previous===baseline)
+  assert.equal(createHash('sha256').update(readFileSync(old)).digest('hex'),originalDigest,'旧包与首次发布的 1.0.3 标准版不符')
 assert.ok(old!==next && existsSync(next),'请先构建待验收的标准版安装包')
 console.log('升级输入',basename(old),'->',basename(next))
 using tmp=mkdtempDisposableSync(join(tmpdir(),'muse-upgrade-'))
@@ -173,7 +173,7 @@ assert.equal(installed(),version)
 verifyRetained()
 openWorkspace()
 account()
-if (['0.9.4','1.0.1','1.0.2'].includes(previous)){
+if (previous==='0.9.4'||previous.startsWith('1.')){
   const custom=join(app,'runtime/media/user.txt')
   writeFileSync(custom,'手动存放的文件')
   retained.set(custom,'手动存放的文件')

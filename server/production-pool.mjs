@@ -114,13 +114,20 @@ export class ProductionPool {
     return this.startTask(name,desk=>desk.send(name,plan))
   }
 
-  async session(name) {
+  async session(name,promptOnly=false) {
     const found=this._deskFor(name)
-    if(found)return found.session(name)
+    if(found)return found.session(name,promptOnly)
     const account=resolveAccount(this.driver.accounts(),receipt(directory(this.root,name)))
     if([...this.claims.values()].includes(account.id))throw new VideoError('原账号正在制作另一条任务，请稍后核对会话')
-    if(![...this.desks.values()].includes(this.control))return this.control.session(name)
-    return this.temporary(desk=>desk.session(name))
+    if(![...this.desks.values()].includes(this.control))return this.control.session(name,promptOnly)
+    return this.temporary(desk=>desk.session(name,promptOnly))
+  }
+
+  retrieve(name,candidate) {
+    return this.startTask(name,desk=>{
+      desk.claim(resolveAccount(this.driver.accounts(),receipt(directory(this.root,name))).id)
+      return desk.retrieve(name,candidate)
+    })
   }
 
   recover(name) {

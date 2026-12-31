@@ -60,7 +60,7 @@ pwsh -NoProfile -File desktop/test-window.ps1
 npm run package
 ```
 
-三个安装包先在本地暂存并核对清单。运行 `npm run package -- -VerifyInstall` 可在替换前依次做三版隔离安装验收。构建或验收失败时保留原安装包。成功后清理 `release/` 顶层版本较低的 Muse Emotion 安装包，保留升级测试所需的 `desktop/build/upgrade-from/` 和其他文件。
+三个安装包先在本地暂存并核对清单。运行 `npm run package -- -VerifyInstall` 可在替换前依次做三版隔离安装验收。构建或验收失败时保留原安装包。更新文件时如遇占用，按相反顺序还原已替换的文件。若回滚也遇到占用，保留备份与暂存目录并报告路径。成功后清理 `release/` 顶层版本较低的 Muse Emotion 安装包，保留升级测试所需的 `desktop/build/upgrade-from/` 和其他文件。
 
 输出位于 `release/`。Lite 可按需获取媒体工具，Standard 附带 FFmpeg 和 FFprobe，Full 内嵌同一份 Standard 和微软的 WebView2、.NET Framework 4.8 离线安装程序。完整版安装后只保留标准版大小的程序修复源。
 
@@ -72,7 +72,7 @@ npm run package
 
 `pwsh -NoProfile -File desktop/installer/test-finish.ps1` 使用临时目录验证旧包清理、校验失败保护和同版本重打。要验证从当前发行版升级，请在打包前把旧包放到独立的升级测试目录，使用 `MUSE_UPGRADE_FROM` 和 `MUSE_UPGRADE_DIR` 指定版本与目录。
 
-首次复测请从 [1.0.1 原始发布页](https://github.com/Ammannw/Muse-Emotion/releases/tag/v1.0.1) 下载标准版，原名放入 `desktop/build/upgrade-from/`。默认测试会在执行旧安装包前核对首次发布的 SHA-256。缓存缺失时依次查找 `release/` 和 `archive/release-snapshots/`，不会自动下载。缓存不参与打包。
+首次复测请从 [1.0.3 原始发布页](https://github.com/Ammannw/Muse-Emotion/releases/tag/v1.0.3) 下载标准版，原名放入 `desktop/build/upgrade-from/`。默认测试会在执行旧安装包前核对首次发布的 SHA-256。缓存缺失时依次查找 `release/` 和 `archive/release-snapshots/`，不会自动下载。缓存不参与打包。
 
 ```powershell
 foreach ($edition in 'Standard','Lite','Full') {
@@ -87,4 +87,4 @@ npm run test:upgrade
 
 安装测试默认取标准版，用临时目录和空白资料验证本地使用。系统组件检测用编译后的方法模拟，安装器内的实际微软文件另行核对。媒体测试通过不可达代理模拟断网。附加 `node tools/test-media-install.mjs --online` 可接着实测下载及缓存。
 
-[升级测试](../tools/test-upgrade.mjs)默认使用 `Muse-Emotion-1.0.1-Standard-x64.exe`，显式设置 `MUSE_UPGRADE_DIR` 会优先使用指定目录的旧包，供复测其他构建，此时请自行核对来源和摘要，先检查原地升级、文件冲突及回滚，再验证三版的六个切换方向。设置 `$env:MUSE_UPGRADE_FROM='0.9.3'` 另测更早的旧版。0.9.x 是内部预览包，公开仓库不提供。每档安装测试完成后，在各自的验收目录生成 verified.json，记录安装包摘要、版本、档位和完成时间。
+[升级测试](../tools/test-upgrade.mjs)默认使用 `Muse-Emotion-1.0.3-Standard-x64.exe`，显式设置 `MUSE_UPGRADE_DIR` 会优先使用指定目录的旧包，复测其他版本时请自行核对来源和摘要，先检查原地升级、文件冲突及回滚，再验证三版的六个切换方向。设置 `$env:MUSE_UPGRADE_FROM='0.9.3'` 另测更早的旧版。0.9.x 是内部预览包，公开仓库不提供。每档安装测试完成后，在各自的验收目录生成 verified.json，记录安装包摘要、版本、档位和完成时间。

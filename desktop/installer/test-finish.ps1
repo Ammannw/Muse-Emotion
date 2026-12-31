@@ -33,6 +33,19 @@ try {
             }
         } elseif ([IO.File]::ReadAllText((Join-Path $release $names[0])) -ne 'first') { throw 'Partial replacement' }
         [IO.File]::WriteAllText($file,$value)
+        if ($value -eq 'rebuild') {
+            $lock = [IO.File]::Open((Join-Path $release $names[-1]),'Open','Read','Read')
+            $interrupted = $false
+            try {
+                try { & $finish -Stage $stage -Version 1.0.3 | Out-Null }
+                catch { $interrupted = $true }
+            } finally { $lock.Dispose() }
+            if (!$interrupted) { throw 'A locked destination must interrupt the exchange' }
+            foreach ($name in $names) {
+                if ([IO.File]::ReadAllText((Join-Path $release $name)) -ne 'first') { throw "Partial replacement: $name" }
+                if ([IO.File]::ReadAllText((Join-Path $stage $name)) -ne 'rebuild') { throw "Lost staged file: $name" }
+            }
+        }
         & $finish -Stage $stage -Version 1.0.3 | Out-Null
         foreach ($name in $old) { if (Test-Path -LiteralPath (Join-Path $release $name)) { throw "Not cleaned: $name" } }
         foreach ($name in $keep) { if ([IO.File]::ReadAllText((Join-Path $release $name)) -ne 'old') { throw "Changed $name" } }
